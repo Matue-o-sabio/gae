@@ -1,1 +1,4150 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JOJO'S BIZARRE ARENA - SENAI Plínio Gilberto Kroef</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Chakra+Petch:ital,wght@0,700;1,800&display=swap');
 
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background-color: #090612;
+      color: #fff;
+      font-family: 'Chakra Petch', sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      width: 100vw;
+      background-image: radial-gradient(circle at 50% 50%, #1c1033 0%, #07040d 100%);
+    }
+
+    #game-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      max-width: 177.78vh;
+      max-height: 56.25vw;
+      box-shadow: 0 0 40px rgba(168, 85, 247, 0.45), 0 0 0 3px #3b1d6e;
+      background: #000;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    /* Controles Touch para Mobile/Tablet */
+    #touch-controls {
+      display: none;
+      position: absolute;
+      bottom: 10px;
+      left: 0;
+      right: 0;
+      padding: 0 16px;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    @media (hover: none) and (pointer: coarse) {
+      #touch-controls {
+        display: flex;
+      }
+    }
+
+    .touch-cluster {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+      align-items: flex-end;
+    }
+
+    .t-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: rgba(25, 14, 48, 0.72);
+      border: 2px solid rgba(250, 204, 21, 0.75);
+      color: #fef08a;
+      font-family: 'Press Start 2P', monospace;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.6);
+      touch-action: manipulation;
+    }
+
+    .t-btn:active {
+      background: rgba(250, 204, 21, 0.85);
+      color: #090612;
+      transform: scale(0.94);
+    }
+
+    .t-btn.ult {
+      border-color: #f43f5e;
+      color: #fda4af;
+      width: 56px;
+      height: 56px;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+    <!-- Controles virtuais automáticos em dispositivos touchscreen -->
+    <div id="touch-controls">
+      <div class="touch-cluster">
+        <button class="t-btn" data-key="KeyA">◀</button>
+        <button class="t-btn" data-key="KeyS">▼</button>
+        <button class="t-btn" data-key="KeyW">▲</button>
+        <button class="t-btn" data-key="KeyD">▶</button>
+      </div>
+      <div class="touch-cluster">
+        <button class="t-btn" data-key="KeyJ">L</button>
+        <button class="t-btn" data-key="KeyK">P</button>
+        <button class="t-btn" data-key="KeyL">ESP</button>
+        <button class="t-btn ult" data-key="KeyU">ULT</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/**
+ * ============================================================================
+ * JOJO'S BIZARRE ARENA - EDIÇÃO SENAI PLÍNIO GILBERTO KROEF (SÃO LEOPOLDO - RS)
+ * Jogo de Luta 2D em Pixel Art Procedural de Alta Densidade (960x540)
+ * ============================================================================
+ */
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const W = 960;
+const H = 540;
+const GROUND_Y = 468;
+const STAGE_LEFT = 45;
+const STAGE_RIGHT = 915;
+
+// ============================================================================
+// 1. MOTOR DE ÁUDIO PROCEDURAL (WEB AUDIO API - SEM ARQUIVOS EXTERNOS)
+// ============================================================================
+const sfx = {
+  ctx: null,
+  muted: false,
+  bgmInterval: null,
+  bgmStep: 0,
+
+  init() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  },
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.muted) this.stopBGM();
+  },
+
+  playTone(freq, type = 'square', duration = 0.12, vol = 0.12, endFreq = null) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  },
+
+  playSelect() {
+    this.playTone(520, 'square', 0.07, 0.08, 680);
+  },
+
+  playConfirm() {
+    this.playTone(440, 'square', 0.08, 0.1, 660);
+    setTimeout(() => this.playTone(660, 'square', 0.14, 0.1, 880), 65);
+  },
+
+  playBlockedError() {
+    this.playTone(150, 'sawtooth', 0.14, 0.12, 95);
+  },
+
+  playHit(heavy = false) {
+    this.playTone(heavy ? 140 : 210, 'sawtooth', heavy ? 0.18 : 0.1, heavy ? 0.16 : 0.11, 45);
+  },
+
+  playBlock() {
+    this.playTone(320, 'triangle', 0.09, 0.11, 180);
+  },
+
+  playExplosion() {
+    this.playTone(110, 'sawtooth', 0.36, 0.2, 28);
+    setTimeout(() => this.playTone(75, 'square', 0.28, 0.15, 24), 50);
+  },
+
+  playTimeStop() {
+    this.playTone(780, 'sawtooth', 0.45, 0.18, 55);
+    setTimeout(() => this.playTone(190, 'sine', 0.4, 0.18, 35), 110);
+  },
+
+  playTimeErase() {
+    this.playTone(620, 'square', 0.3, 0.15, 80);
+  },
+
+  playSpin() {
+    this.playTone(340, 'triangle', 0.16, 0.12, 920);
+  },
+
+  playCalamity() {
+    this.playTone(165, 'sawtooth', 0.26, 0.14, 62);
+  },
+
+  startBGM() {
+    if (this.muted || this.bgmInterval) return;
+    this.init();
+    const bassLine = [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83];
+    this.bgmStep = 0;
+    this.bgmInterval = setInterval(() => {
+      if (this.muted) return;
+      const note = bassLine[this.bgmStep % bassLine.length];
+      this.playTone(note, 'triangle', 0.16, 0.045, note * 0.96);
+      this.bgmStep++;
+    }, 220);
+  },
+
+  stopBGM() {
+    if (this.bgmInterval) {
+      clearInterval(this.bgmInterval);
+      this.bgmInterval = null;
+    }
+  }
+};
+
+// ============================================================================
+// 2. ELENCO DOS 5 PERSONAGENS JOGÁVEIS (JOJO'S BIZARRE ADVENTURE)
+// ============================================================================
+const ROSTER = [
+  {
+    id: 'jotaro',
+    name: 'JOTARO KUJO',
+    standName: 'STAR PLATINUM',
+    part: 'PARTE 3 • STARDUST CRUSADERS',
+    hpMax: 1000,
+    speed: 4.6,
+    jumpForce: -14.2,
+    standColor: '#a855f7',
+    quote: 'Yare yare daze... Vou julgar você com meu Stand.',
+    moves: {
+      light: 'Soco Veloz (ORA!)',
+      heavy: 'Barragem ORA ORA',
+      special: 'Star Finger (Longo Alcance)',
+      ult: 'THE WORLD (Para o Tempo por 4s)'
+    }
+  },
+  {
+    id: 'kira',
+    name: 'YOSHIKAGE KIRA',
+    standName: 'KILLER QUEEN',
+    part: 'PARTE 4 • DIAMOND IS UNBREAKABLE',
+    hpMax: 980,
+    speed: 4.5,
+    jumpForce: -14.0,
+    standColor: '#f472b6',
+    quote: 'Eu só quero viver uma vida tranquila em São Leopoldo...',
+    moves: {
+      light: 'Golpe Preciso',
+      heavy: 'Bomba de Contato (Explosão)',
+      special: 'Sheer Heart Attack (Teleguiado)',
+      ult: 'BITES THE DUST (Cura + Explosão)'
+    }
+  },
+  {
+    id: 'wonder',
+    name: 'WONDER OF U',
+    standName: 'CALAMITY FLOW',
+    part: 'PARTE 8 • JOJOLION',
+    hpMax: 1020,
+    speed: 4.1,
+    jumpForce: -13.6,
+    standColor: '#ef4444',
+    quote: 'Perseguir-me significa entrar no fluxo inevitável da calamidade.',
+    moves: {
+      light: 'Golpe de Bengala',
+      heavy: 'Onda de Calamidade',
+      special: 'Chuva de Destroços (Aéreo)',
+      ult: 'FLUXO DA CALAMIDADE (Contra-Ataque)'
+    }
+  },
+  {
+    id: 'johnny',
+    name: 'JOHNNY JOESTAR',
+    standName: 'TUSK ACT 4',
+    part: 'PARTE 7 • STEEL BALL RUN',
+    hpMax: 960,
+    speed: 4.8,
+    jumpForce: -14.4,
+    standColor: '#38bdf8',
+    quote: 'Lição 5... O caminho mais curto era um atalho!',
+    moves: {
+      light: 'Tiro de Unha Spin',
+      heavy: 'Golden Spin Dash',
+      special: 'Rajada Espiral (3 Unhas)',
+      ult: 'ROTAÇÃO INFINITA (Anda no Time Stop!)'
+    }
+  },
+  {
+    id: 'diavolo',
+    name: 'DIAVOLO',
+    standName: 'KING CRIMSON',
+    part: 'PARTE 5 • VENTO AUREO',
+    hpMax: 990,
+    speed: 4.9,
+    jumpForce: -14.5,
+    standColor: '#e11d48',
+    quote: 'Apenas os resultados permanecem neste mundo!',
+    moves: {
+      light: 'Golpe Carmesim',
+      heavy: 'Corte de King Crimson',
+      special: 'Epitaph (Teleporte nas Costas)',
+      ult: 'APAGAR O TEMPO (Golpe Inevitável)'
+    }
+  },
+  {
+    id: 'dio',
+    name: 'DIO BRANDO',
+    standName: 'THE WORLD',
+    part: 'PARTE 3 • STARDUST CRUSADERS',
+    hpMax: 1010,
+    speed: 4.7,
+    jumpForce: -14.3,
+    standColor: '#facc15',
+    quote: 'WRYYYYY! O tempo pertence apenas a mim, DIO!',
+    moves: {
+      light: 'Soco Vampírico (MUDA!)',
+      heavy: 'Barragem MUDA MUDA',
+      special: 'Arremesso de Facas (3 Facas)',
+      ult: 'ZA WARUDO! (Para o Tempo por 4s)'
+    }
+  },
+  {
+    id: 'giorno',
+    name: 'GIORNO GIOVANNA',
+    standName: 'GOLD EXPERIENCE REQUIEM',
+    part: 'PARTE 5 • VENTO AUREO',
+    hpMax: 985,
+    speed: 4.7,
+    jumpForce: -14.2,
+    standColor: '#fde047',
+    quote: 'Você jamais alcançará a verdade... Este é o Requiem.',
+    moves: {
+      light: 'Golpe Vital',
+      heavy: 'Barragem MUDA Dourada',
+      special: 'Escorpião de Vida (Projétil)',
+      ult: 'RETURN TO ZERO (Anula + Cura)'
+    }
+  },
+  {
+    id: 'josuke',
+    name: 'JOSUKE HIGASHIKATA',
+    standName: 'CRAZY DIAMOND',
+    part: 'PARTE 4 • DIAMOND IS UNBREAKABLE',
+    hpMax: 1005,
+    speed: 4.6,
+    jumpForce: -14.1,
+    standColor: '#f472b6',
+    quote: 'O que você disse sobre o meu cabelo?! DORARARA!',
+    moves: {
+      light: 'DORARA! (Soco Veloz)',
+      heavy: 'Barragem DORARARARA',
+      special: 'Estilhaço Restaurador (Projétil)',
+      ult: 'RESTAURAÇÃO CAÓTICA (Fúria + Cura)'
+    }
+  },
+  {
+    id: 'naruto',
+    name: 'NARUTO UZUMAKI',
+    standName: 'KURAMA (MODO CHAKRA)',
+    part: 'CONVIDADO ZOAS • KONOHA / SENAI',
+    hpMax: 990,
+    speed: 4.9,
+    jumpForce: -14.5,
+    standColor: '#f97316',
+    quote: 'Tô certo! Vou virar Hokage aqui no SENAI São Leopoldo!',
+    moves: {
+      light: 'Combo Taijutsu',
+      heavy: 'Rasengan! (Impacto Espiral)',
+      special: 'Shuriken das Sombras (3x)',
+      ult: 'RASENSHURIKEN KURAMA (Explosão)'
+    }
+  },
+  {
+    id: 'goku',
+    name: 'SON GOKU (SSJ)',
+    standName: 'AURA SUPER SAIYAJIN',
+    part: 'CONVIDADO ZOAS • DRAGON BALL',
+    hpMax: 1020,
+    speed: 5.0,
+    jumpForce: -14.6,
+    standColor: '#fde047',
+    quote: 'Oi, eu sou o Goku! Vamos testar nossa força no pátio!',
+    moves: {
+      light: 'Soco Z Veloz',
+      heavy: 'Punho do Dragão Dourado',
+      special: 'Rajada de Ki (3 Esferas)',
+      ult: 'SUPER KAMEHAMEHA!! (Feixe Total)'
+    }
+  }
+];
+
+// ============================================================================
+// 3. MOTOR DE SPRITES PIXEL ART CPS-3 / HERITAGE FOR THE FUTURE (116x132)
+// ============================================================================
+// Rasterizador com grade inteira, sombreamento em 4 tons + dithering xadrez,
+// e passagem automática de contorno externo preto puro de 1px (#000000).
+const spriteCache = {};
+
+function createPixelCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  return { c, g };
+}
+
+function pxRect(g, x, y, w, h, color) {
+  if (w <= 0 || h <= 0) return;
+  g.fillStyle = color;
+  g.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+}
+
+function drawPolygon(g, pts, color) {
+  if (pts.length < 3) return;
+  g.fillStyle = color;
+  let minY = 9999, maxY = -9999;
+  for (const p of pts) {
+    if (p[1] < minY) minY = Math.floor(p[1]);
+    if (p[1] > maxY) maxY = Math.ceil(p[1]);
+  }
+  for (let y = minY; y <= maxY; y++) {
+    const nodes = [];
+    let j = pts.length - 1;
+    for (let i = 0; i < pts.length; i++) {
+      const yi = pts[i][1], yj = pts[j][1];
+      const xi = pts[i][0], xj = pts[j][0];
+      if ((yi < y + 0.5 && yj >= y + 0.5) || (yj < y + 0.5 && yi >= y + 0.5)) {
+        nodes.push(xi + ((y + 0.5 - yi) / (yj - yi)) * (xj - xi));
+      }
+      j = i;
+    }
+    nodes.sort((a, b) => a - b);
+    for (let i = 0; i < nodes.length; i += 2) {
+      if (i + 1 >= nodes.length) break;
+      const startX = Math.round(nodes[i]);
+      const endX = Math.round(nodes[i + 1]);
+      if (endX > startX) {
+        g.fillRect(startX, y, endX - startX, 1);
+      }
+    }
+  }
+}
+
+function drawShadedLimb(g, x1, y1, x2, y2, r1, r2, pal, dither = true) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const nx = -dy / len;
+  const ny = dx / len;
+  const steps = Math.ceil(len * 2);
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const cx = x1 + dx * t;
+    const cy = y1 + dy * t;
+    const r = r1 + (r2 - r1) * t;
+    const startOff = Math.floor(-r);
+    const endOff = Math.ceil(r);
+
+    for (let o = startOff; o <= endOff; o++) {
+      const px = Math.round(cx + nx * o);
+      const py = Math.round(cy + ny * o);
+      const ratio = (o + r) / Math.max(1, r * 2); // 0 = frente/luz, 1 = costas/sombra
+
+      let col = pal.base;
+      if (ratio < 0.24) {
+        col = pal.hi;
+      } else if (ratio < 0.45) {
+        col = (dither && (px + py) % 2 === 0 && ratio > 0.34) ? pal.base : pal.hi;
+      } else if (ratio < 0.72) {
+        col = (dither && (px + py) % 2 === 0 && ratio > 0.62) ? pal.dark : pal.base;
+      } else if (ratio < 0.88) {
+        col = pal.dark;
+      } else {
+        col = pal.deep;
+      }
+      g.fillStyle = col;
+      g.fillRect(px, py, 1, 1);
+    }
+  }
+}
+
+function drawDitherRect(g, x, y, w, h, colA, colB) {
+  const ix = Math.floor(x), iy = Math.floor(y), iw = Math.floor(w), ih = Math.floor(h);
+  for (let py = iy; py < iy + ih; py++) {
+    for (let px = ix; px < ix + iw; px++) {
+      g.fillStyle = ((px + py) % 2 === 0) ? colA : colB;
+      g.fillRect(px, py, 1, 1);
+    }
+  }
+}
+
+function drawPixelStar(g, cx, cy, col, coreCol = '#ffffff') {
+  pxRect(g, cx, cy - 2, 1, 5, col);
+  pxRect(g, cx - 2, cy, 5, 1, col);
+  pxRect(g, cx - 1, cy - 1, 3, 3, col);
+  pxRect(g, cx, cy, 1, 1, coreCol);
+}
+
+// Passagem automática de contorno 1px preto puro (#000000) estilo Capcom CPS-3
+function applyCPS3Outline(g, w, h) {
+  const img = g.getImageData(0, 0, w, h);
+  const d = img.data;
+  const out = new Uint8ClampedArray(d);
+  const idx = (x, y) => (y * w + x) * 4;
+
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = idx(x, y);
+      if (d[i + 3] === 0) {
+        if (
+          d[idx(x - 1, y) + 3] > 0 ||
+          d[idx(x + 1, y) + 3] > 0 ||
+          d[idx(x, y - 1) + 3] > 0 ||
+          d[idx(x, y + 1) + 3] > 0
+        ) {
+          out[i] = 0;
+          out[i + 1] = 0;
+          out[i + 2] = 0;
+          out[i + 3] = 255;
+        }
+      }
+    }
+  }
+  img.data.set(out);
+  g.putImageData(img, 0, 0);
+}
+
+function getCharacterSprite(charId, pose, frame) {
+  const fIdx = frame % 8;
+  const key = `cps3_${charId}_${pose}_${fIdx}`;
+  if (spriteCache[key]) return spriteCache[key];
+
+  const W_SPR = 116;
+  const H_SPR = 132;
+  const { c, g } = createPixelCanvas(W_SPR, H_SPR);
+
+  // Ciclo suave de 8 frames para respiração, passada, capa e golpes
+  let bob = 0;
+  let leanX = 0;
+  let strideL = 0;
+  let strideR = 0;
+  let liftL = 0;
+  let liftR = 0;
+  let armExt = 0;
+  let crouchY = 0;
+  let coatWave = 0;
+
+  if (pose === 'idle') {
+    const idleBob = [0, 0, 1, 2, 2, 1, 0, 0];
+    const idleWave = [0, 1, 3, 4, 3, 2, 0, -1];
+    bob = idleBob[fIdx];
+    coatWave = idleWave[fIdx];
+  } else if (pose === 'walk') {
+    const walkBob = [-2, -1, 0, -1, -2, -1, 0, -1];
+    const walkStride = [-9, -6, -2, 3, 9, 6, 2, -3];
+    const walkLiftL = [-4, -2, 0, 0, 0, 0, -1, -3];
+    const walkLiftR = [0, 0, -1, -3, -4, -2, 0, 0];
+    bob = walkBob[fIdx];
+    leanX = 3;
+    strideL = walkStride[fIdx];
+    strideR = -walkStride[fIdx];
+    liftL = walkLiftL[fIdx];
+    liftR = walkLiftR[fIdx];
+    coatWave = [-6, -5, -4, -5, -7, -6, -4, -5][fIdx];
+  } else if (pose === 'jump') {
+    bob = -4;
+    leanX = 2;
+    strideL = -4;
+    strideR = 7;
+    liftL = -7;
+    liftR = -2;
+    coatWave = 6;
+  } else if (pose === 'fall') {
+    bob = 2;
+    leanX = -1;
+    strideL = 5;
+    strideR = -6;
+    liftL = -2;
+    liftR = -6;
+    coatWave = -7;
+  } else if (pose === 'block') {
+    crouchY = 12;
+    bob = 2;
+    leanX = -3;
+    strideL = -4;
+    strideR = 5;
+    coatWave = -3;
+  } else if (pose === 'light') {
+    const jabExt = [4, 22, 18, 12, 8, 5, 3, 0];
+    leanX = fIdx < 4 ? 4 : 1;
+    armExt = jabExt[fIdx];
+    coatWave = -5;
+  } else if (pose === 'heavy') {
+    const hvyExt = [2, 16, 28, 26, 28, 22, 14, 6];
+    leanX = fIdx < 6 ? 6 : 2;
+    armExt = hvyExt[fIdx];
+    coatWave = -8;
+  } else if (pose === 'special' || pose === 'ult') {
+    bob = -2;
+    leanX = -3;
+    armExt = 16;
+    coatWave = (fIdx % 2 === 0 ? -7 : -4);
+  } else if (pose === 'hurt') {
+    bob = 3;
+    leanX = -8;
+    strideL = 4;
+    strideR = 7;
+    coatWave = 7;
+  } else if (pose === 'victory') {
+    bob = [0, 0, -1, -1, 0, 0, 1, 1][fIdx];
+    leanX = -3;
+    coatWave = [1, 2, 4, 5, 4, 2, 1, 0][fIdx];
+  }
+
+  const cx = 56 + leanX; // eixo central do lutador (pés em Y = 126)
+
+  if (charId === 'jotaro') {
+    // ========================================================================
+    // JOTARO KUJO — CPS-3 / HERITAGE FOR THE FUTURE EXACT REFERENCE STYLE
+    // Pose contrapposto icônica: mão direita no bolso, camiseta magenta justa,
+    // corrente dourada grossa, cinto dourado, sobretudo índigo com forro verde-menta
+    // ========================================================================
+    const coatPal = { deep: '#170d3b', dark: '#271a69', base: '#3d2fa3', hi: '#4fa3f7' };
+    const mintPal = { dark: '#5e966c', base: '#8bc496', hi: '#b8e6be' };
+    const shirtPal = { deep: '#7a1c68', dark: '#a8288c', base: '#d946b8', hi: '#f48ce0' };
+    const skinPal = { deep: '#9c4c1c', dark: '#c97236', base: '#f5a663', hi: '#ffd4a3' };
+    const goldPal = { dark: '#9e6b05', base: '#eab308', hi: '#fef08a' };
+    const bootPal = { dark: '#6b073b', base: '#a6125c', hi: '#e0388b' };
+
+    // 1. Forro interno verde-menta do sobretudo (atrás das pernas, idêntico à referência!)
+    const hemSw = coatWave;
+    drawPolygon(g, [
+      [cx - 22, 54 + bob + crouchY],
+      [cx + 18, 54 + bob + crouchY],
+      [cx + 38 + hemSw, 108],
+      [cx + 12 + hemSw, 102],
+      [cx - 18 + hemSw, 106],
+      [cx - 32 + hemSw, 98]
+    ], mintPal.base);
+    drawDitherRect(g, cx + 10 + Math.round(hemSw * 0.5), 68 + bob, 18, 30, mintPal.base, mintPal.dark);
+    drawPolygon(g, [
+      [cx + 16, 56 + bob + crouchY],
+      [cx + 38 + hemSw, 108],
+      [cx + 31 + hemSw, 108],
+      [cx + 13, 56 + bob + crouchY]
+    ], mintPal.hi);
+
+    // 2. Pernas em postura contrapposto aberta + Botas pontudas magenta-vinho
+    // Perna traseira (esquerda na tela)
+    const lHipX = cx - 9;
+    const lHipY = 66 + bob + crouchY;
+    const lKneeX = cx - 17 + Math.round(strideL * 0.6);
+    const lKneeY = 93 + Math.round(crouchY * 0.5) + liftL;
+    const lAnkleX = cx - 22 + strideL;
+    const lAnkleY = 118 + liftL;
+
+    drawShadedLimb(g, lHipX, lHipY, lKneeX, lKneeY, 8.5, 7, coatPal);
+    drawShadedLimb(g, lKneeX, lKneeY, lAnkleX, lAnkleY, 7, 5.5, coatPal);
+    // Bota traseira magenta com salto e bico fino
+    drawPolygon(g, [
+      [lAnkleX - 6, lAnkleY - 1],
+      [lAnkleX + 5, lAnkleY - 1],
+      [lAnkleX + 8, 126],
+      [lAnkleX - 9, 126]
+    ], bootPal.base);
+    pxRect(g, lAnkleX - 7, 122, 5, 4, bootPal.dark);
+    pxRect(g, lAnkleX + 1, 121, 4, 3, bootPal.hi);
+
+    // Perna dianteira (direita na tela, quadril projetado para frente)
+    const rHipX = cx + 7;
+    const rHipY = 65 + bob + crouchY;
+    const rKneeX = cx + 11 + Math.round(strideR * 0.6);
+    const rKneeY = 94 + Math.round(crouchY * 0.5) + liftR;
+    const rAnkleX = cx + 14 + strideR;
+    const rAnkleY = 118 + liftR;
+
+    drawShadedLimb(g, rHipX, rHipY, rKneeX, rKneeY, 9.5, 7.5, coatPal);
+    drawShadedLimb(g, rKneeX, rKneeY, rAnkleX, rAnkleY, 7.5, 6, coatPal);
+    // Bota dianteira pontuda estilo JoJo Parte 3
+    drawPolygon(g, [
+      [rAnkleX - 6, rAnkleY - 1],
+      [rAnkleX + 5, rAnkleY - 1],
+      [rAnkleX + 17, 126],
+      [rAnkleX - 7, 126]
+    ], bootPal.base);
+    pxRect(g, rAnkleX - 6, 122, 5, 4, bootPal.dark);
+    pxRect(g, rAnkleX + 2, 121, 9, 3, bootPal.hi);
+
+    // 3. Abas externas esvoaçantes do sobretudo índigo (esquerda e direita)
+    drawPolygon(g, [
+      [cx - 17, 46 + bob + crouchY],
+      [cx - 11, 56 + bob + crouchY],
+      [cx - 26 + hemSw, 109],
+      [cx - 35 + hemSw, 104],
+      [cx - 24 + Math.round(hemSw * 0.5), 76 + bob]
+    ], coatPal.base);
+    // Brilho ciano-azul na borda da aba esquerda
+    drawPolygon(g, [
+      [cx - 24 + Math.round(hemSw * 0.5), 76 + bob],
+      [cx - 35 + hemSw, 104],
+      [cx - 32 + hemSw, 104],
+      [cx - 21 + Math.round(hemSw * 0.5), 76 + bob]
+    ], coatPal.hi);
+
+    // Aba direita estreita acompanhando a perna
+    drawPolygon(g, [
+      [cx + 15, 48 + bob + crouchY],
+      [cx + 21, 50 + bob + crouchY],
+      [cx + 26 + Math.round(hemSw * 0.7), 96],
+      [cx + 20 + Math.round(hemSw * 0.7), 96]
+    ], coatPal.dark);
+
+    // 4. Tronco: Camisa Magenta Justa com sombreamento muscular + Cinto Dourado
+    drawPolygon(g, [
+      [cx - 13, 35 + bob + crouchY],
+      [cx + 12, 35 + bob + crouchY],
+      [cx + 10, 62 + bob + crouchY],
+      [cx - 10, 62 + bob + crouchY]
+    ], shirtPal.base);
+    // Definição peitoral e abdominal em 4 tons
+    pxRect(g, cx - 9, 41 + bob + crouchY, 17, 7, shirtPal.hi);
+    pxRect(g, cx - 8, 49 + bob + crouchY, 15, 3, shirtPal.dark);
+    pxRect(g, cx - 6, 54 + bob + crouchY, 11, 4, shirtPal.hi);
+    pxRect(g, cx + 5, 37 + bob + crouchY, 5, 22 - crouchY, shirtPal.deep);
+    // Cinto dourado grosso com fivela central
+    pxRect(g, cx - 11, 59 + bob + crouchY, 22, 5, goldPal.base);
+    pxRect(g, cx - 10, 60 + bob + crouchY, 8, 2, goldPal.hi);
+    pxRect(g, cx + 1, 58 + bob + crouchY, 6, 6, goldPal.hi);
+    pxRect(g, cx + 3, 60 + bob + crouchY, 2, 2, goldPal.dark);
+
+    // 5. Gola alta do Gakuran + Corrente Dourada Grossa pendurada no peito
+    pxRect(g, cx - 14, 28 + bob + crouchY, 27, 9, coatPal.deep);
+    pxRect(g, cx - 13, 29 + bob + crouchY, 11, 7, coatPal.base);
+    pxRect(g, cx - 12, 29 + bob + crouchY, 9, 2, coatPal.hi);
+    // Elos da corrente dourada com balanço
+    const chSw = Math.round(coatWave * 0.35);
+    for (let link = 0; link < 5; link++) {
+      const lx = cx - 9 + Math.round(link * 0.4) + (link > 2 ? chSw : 0);
+      const ly = 32 + link * 5 + bob + crouchY;
+      pxRect(g, lx, ly, 5, 4, goldPal.dark);
+      pxRect(g, lx + 1, ly, 3, 3, goldPal.base);
+      pxRect(g, lx + 1, ly, 2, 1, goldPal.hi);
+    }
+
+    // 6. Braço Direito (à esquerda na imagem) dobrado na cintura com a mão no bolso!
+    if (pose === 'idle' || pose === 'walk' || pose === 'victory') {
+      const shX = cx - 17;
+      const shY = 36 + bob + crouchY;
+      const elX = cx - 28;
+      const elY = 47 + bob + crouchY;
+      const handX = cx - 13;
+      const handY = 59 + bob + crouchY;
+      // Ombreira volumosa com brilho azul-ciano
+      drawShadedLimb(g, cx - 11, 35 + bob, shX, shY + 2, 7, 7, coatPal);
+      drawShadedLimb(g, shX, shY, elX, elY, 6.5, 5.5, coatPal);
+      drawShadedLimb(g, elX, elY, handX - 3, handY, 5.5, 4.5, coatPal);
+      // Punho/mão entrando no bolso da calça
+      pxRect(g, handX - 5, handY - 3, 7, 6, skinPal.base);
+      pxRect(g, handX - 4, handY - 3, 4, 2, skinPal.hi);
+    } else if (pose === 'block') {
+      drawShadedLimb(g, cx + 10, 36 + bob, cx + 18, 56 + bob, 7, 6, coatPal);
+      pxRect(g, cx + 14, 30 + bob, 9, 9, skinPal.base);
+    } else {
+      // Braço estendido para soco / Star Finger com Smear CPS-3
+      const punchY = 39 + bob;
+      drawShadedLimb(g, cx - 8, punchY, cx + 22 + armExt, punchY, 7, 5.5, coatPal);
+      pxRect(g, cx + 20 + armExt, punchY - 5, 10, 10, skinPal.base);
+      pxRect(g, cx + 21 + armExt, punchY - 5, 6, 3, skinPal.hi);
+      if (armExt >= 16) {
+        pxRect(g, cx + 31 + armExt, punchY - 7, 14, 14, 'rgba(168, 85, 247, 0.55)');
+        pxRect(g, cx + 37 + armExt, punchY - 4, 11, 8, 'rgba(79, 163, 247, 0.85)');
+      }
+    }
+
+    // Ombro esquerdo (à direita na imagem)
+    if (pose !== 'light' && pose !== 'heavy' && pose !== 'special') {
+      drawShadedLimb(g, cx + 11, 35 + bob + crouchY, cx + 17, 46 + bob + crouchY, 6, 5, coatPal);
+    }
+
+    // 7. Cabeça e Boné Icônico Fundido ao Cabelo (com sombra nos olhos e broches dourados)
+    const headY = 12 + bob + crouchY;
+    // Pescoço e maxilar esculpido
+    pxRect(g, cx - 5, headY + 12, 11, 7, skinPal.base);
+    pxRect(g, cx - 5, headY + 15, 5, 4, skinPal.dark);
+    pxRect(g, cx - 6, headY + 5, 14, 11, skinPal.base);
+    pxRect(g, cx - 6, headY + 11, 5, 5, skinPal.deep);
+    // Olho intenso sob a sombra da aba do boné
+    pxRect(g, cx - 2, headY + 8, 9, 3, '#000000');
+    pxRect(g, cx + 2, headY + 9, 3, 2, '#ef4444');
+    pxRect(g, cx + 4, headY + 9, 1, 1, '#ffffff');
+    // Boné inclinado com topo plano, aba pontuda e duas insígnias douradas
+    drawPolygon(g, [
+      [cx - 8, headY],
+      [cx + 11, headY + 2],
+      [cx + 9, headY + 8],
+      [cx - 9, headY + 7]
+    ], coatPal.base);
+    pxRect(g, cx - 7, headY + 1, 14, 2, coatPal.hi);
+    // Aba escura projetada sobre os olhos
+    drawPolygon(g, [
+      [cx - 4, headY + 6],
+      [cx + 15, headY + 7],
+      [cx + 11, headY + 10],
+      [cx - 3, headY + 9]
+    ], '#000000');
+    // Insígnias douradas na frente do boné
+    pxRect(g, cx + 1, headY + 3, 3, 3, goldPal.base);
+    pxRect(g, cx + 6, headY + 4, 3, 3, goldPal.hi);
+    // Cabelo na nuca fundido ao boné
+    pxRect(g, cx - 10, headY + 6, 4, 9, coatPal.deep);
+
+  } else if (charId === 'kira') {
+    // ========================================================================
+    // YOSHIKAGE KIRA — CPS-3 STYLE (Terno Roxo, Gravata Caveiras, Detonador)
+    // ========================================================================
+    const suitPal = { deep: '#2e0854', dark: '#581c87', base: '#7e22ce', hi: '#c084fc' };
+    const hairPal = { deep: '#854d0e', dark: '#ca8a04', base: '#facc15', hi: '#fef9c3' };
+    const skinPal = { deep: '#9c5a2b', dark: '#cf8955', base: '#f7c694', hi: '#ffe4c4' };
+    const shoePal = { dark: '#0f172a', base: '#1e293b', hi: '#475569' };
+
+    // Pernas do terno
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 11 + strideL, 119 + liftL, 7.5, 5.5, suitPal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 11 + strideR, 119 + liftR, 7.5, 5.5, suitPal);
+    pxRect(g, cx - 16 + strideL, 119, 13, 7, shoePal.base);
+    pxRect(g, cx + 6 + strideR, 119, 15, 7, shoePal.base);
+
+    // Paletó roxo elegante
+    drawPolygon(g, [
+      [cx - 14, 34 + bob + crouchY],
+      [cx + 14, 34 + bob + crouchY],
+      [cx + 13, 75 + bob + crouchY],
+      [cx - 13, 75 + bob + crouchY]
+    ], suitPal.base);
+    pxRect(g, cx - 12, 36 + bob + crouchY, 6, 36 - crouchY, suitPal.hi);
+    pxRect(g, cx + 7, 36 + bob + crouchY, 6, 36 - crouchY, suitPal.deep);
+
+    // Camisa verde-claro e gravata com caveiras Killer Queen
+    drawPolygon(g, [
+      [cx - 4, 35 + bob + crouchY],
+      [cx + 5, 35 + bob + crouchY],
+      [cx + 3, 56 + bob + crouchY],
+      [cx - 2, 56 + bob + crouchY]
+    ], '#bbf7d0');
+    pxRect(g, cx - 1, 37 + bob + crouchY, 4, 21 - crouchY, '#1e1b4b');
+    pxRect(g, cx, 40 + bob + crouchY, 2, 2, '#facc15');
+    pxRect(g, cx, 46 + bob + crouchY, 2, 2, '#facc15');
+    pxRect(g, cx, 52 + bob + crouchY, 2, 2, '#facc15');
+
+    // Braço / Pose de Detonação com polegar ativando a bomba
+    drawShadedLimb(g, cx - 13, 37 + bob, cx - 18, 56 + bob, 6, 5, suitPal);
+    drawShadedLimb(g, cx + 11, 37 + bob, cx + 22 + armExt, 43 + bob, 6, 5, suitPal);
+    pxRect(g, cx + 20 + armExt, 39 + bob, 8, 8, skinPal.base);
+    if (pose === 'heavy' || pose === 'ult' || pose === 'victory') {
+      pxRect(g, cx + 22 + armExt, 33 + bob, 3, 7, skinPal.hi);
+      pxRect(g, cx + 22 + armExt, 31 + bob, 3, 3, '#f472b6');
+    }
+
+    // Cabeça e cabelo loiro penteado para trás
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    pxRect(g, cx - 6, headY + 12, 5, 7, skinPal.dark);
+    drawPolygon(g, [
+      [cx - 9, headY + 1],
+      [cx + 9, headY + 2],
+      [cx + 7, headY + 7],
+      [cx - 10, headY + 14]
+    ], hairPal.base);
+    pxRect(g, cx - 7, headY + 2, 13, 2, hairPal.hi);
+    pxRect(g, cx + 1, headY + 9, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 9, 2, 2, '#38bdf8');
+
+  } else if (charId === 'wonder') {
+    // ========================================================================
+    // WONDER OF U — CPS-3 STYLE (Chapéu-Coco, Olhos Insetoides, Cachecol & Bengala)
+    // ========================================================================
+    const coatPal = { deep: '#090d16', dark: '#1e293b', base: '#334155', hi: '#64748b' };
+    const scarfPal = { deep: '#7c2d12', dark: '#c2410c', base: '#f59e0b', hi: '#fde047' };
+
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 11 + strideL, 119 + liftL, 7, 5, coatPal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 11 + strideR, 119 + liftR, 7, 5, coatPal);
+    pxRect(g, cx - 15 + strideL, 119, 12, 7, '#090d16');
+    pxRect(g, cx + 6 + strideR, 119, 14, 7, '#090d16');
+
+    // Sobretudo longo de gola alta com botões dourados
+    drawPolygon(g, [
+      [cx - 15, 34 + bob + crouchY],
+      [cx + 15, 34 + bob + crouchY],
+      [cx + 18, 92 + bob + crouchY],
+      [cx - 18, 92 + bob + crouchY]
+    ], coatPal.base);
+    pxRect(g, cx - 13, 36 + bob + crouchY, 5, 52 - crouchY, coatPal.hi);
+    pxRect(g, cx + 1, 42 + bob + crouchY, 3, 3, '#facc15');
+    pxRect(g, cx + 1, 52 + bob + crouchY, 3, 3, '#facc15');
+    pxRect(g, cx + 1, 62 + bob + crouchY, 3, 3, '#facc15');
+
+    // Cachecol laranja esvoaçante com física
+    const scSw = coatWave;
+    pxRect(g, cx - 12, 31 + bob + crouchY, 24, 6, scarfPal.base);
+    drawPolygon(g, [
+      [cx - 12, 32 + bob + crouchY],
+      [cx - 34 + scSw, 38 + bob + crouchY],
+      [cx - 30 + scSw, 45 + bob + crouchY],
+      [cx - 10, 37 + bob + crouchY]
+    ], scarfPal.hi);
+
+    // Cabeça mecânica escura, olhos brilhantes e chapéu-coco
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 6, 14, 13, coatPal.dark);
+    pxRect(g, cx + 1, headY + 10, 6, 3, '#ef4444');
+    pxRect(g, cx + 3, headY + 11, 2, 1, '#fef08a');
+    pxRect(g, cx - 11, headY + 4, 24, 3, coatPal.deep);
+    pxRect(g, cx - 8, headY - 3, 18, 7, coatPal.base);
+    pxRect(g, cx - 6, headY - 2, 12, 2, coatPal.hi);
+    pxRect(g, cx - 8, headY + 2, 18, 2, '#facc15');
+
+    // Bengala metálica animada
+    drawShadedLimb(g, cx + 11, 38 + bob, cx + 20 + armExt, 45 + bob, 5.5, 4.5, coatPal);
+    const caneX = cx + 21 + armExt;
+    if (pose === 'light' || pose === 'heavy') {
+      pxRect(g, caneX, 42 + bob, 40, 4, '#cbd5e1');
+      pxRect(g, caneX, 43 + bob, 40, 1, '#ffffff');
+      pxRect(g, caneX + 36, 39 + bob, 12, 10, 'rgba(239, 68, 68, 0.55)');
+    } else {
+      pxRect(g, caneX, 44 + bob, 3, 82 - bob, '#cbd5e1');
+      pxRect(g, caneX - 2, 42 + bob, 7, 3, '#facc15');
+    }
+
+  } else if (charId === 'johnny') {
+    // ========================================================================
+    // JOHNNY JOESTAR — CPS-3 STYLE (Traje Estrelado Azul, Mechas Loiras & Spin)
+    // ========================================================================
+    const bluePal = { deep: '#082f49', dark: '#0369a1', base: '#0ea5e9', hi: '#7dd3fc' };
+    const hairPal = { deep: '#a16207', dark: '#eab308', base: '#fde047', hi: '#fefce8' };
+    const skinPal = { deep: '#9c4c1c', dark: '#c97236', base: '#f5a663', hi: '#ffd4a3' };
+
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 12 + strideL, 119 + liftL, 8, 5.5, bluePal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 12 + strideR, 119 + liftR, 8, 5.5, bluePal);
+    drawPixelStar(g, cx - 10 + strideL, 92 + liftL, '#fde047');
+    drawPixelStar(g, cx + 10 + strideR, 92 + liftR, '#fde047');
+    pxRect(g, cx - 16 + strideL, 119, 12, 7, '#0369a1');
+    pxRect(g, cx + 6 + strideR, 119, 14, 7, '#0369a1');
+
+    // Jaqueta estrelada azul com faixa laranja na cintura
+    drawPolygon(g, [
+      [cx - 14, 34 + bob + crouchY],
+      [cx + 14, 34 + bob + crouchY],
+      [cx + 12, 64 + bob + crouchY],
+      [cx - 12, 64 + bob + crouchY]
+    ], bluePal.base);
+    pxRect(g, cx - 12, 36 + bob + crouchY, 6, 25 - crouchY, bluePal.hi);
+    drawPixelStar(g, cx - 6, 44 + bob + crouchY, '#fde047');
+    drawPixelStar(g, cx + 5, 51 + bob + crouchY, '#fde047');
+    pxRect(g, cx - 12, 60 + bob + crouchY, 24, 5, '#f97316');
+    pxRect(g, cx - 10, 62 + bob + crouchY, 20, 1, '#ffffff');
+
+    // Braço apontando disparo de unha com energia Golden Spin
+    drawShadedLimb(g, cx - 13, 37 + bob, cx - 18, 54 + bob, 6, 5, bluePal);
+    drawShadedLimb(g, cx + 11, 37 + bob, cx + 22 + armExt, 42 + bob, 6, 5, bluePal);
+    pxRect(g, cx + 20 + armExt, 39 + bob, 8, 7, skinPal.base);
+    if (pose === 'light' || pose === 'special' || pose === 'ult' || pose === 'victory') {
+      pxRect(g, cx + 28 + armExt, 37 + bob, 7, 7, '#38bdf8');
+      pxRect(g, cx + 30 + armExt, 39 + bob, 3, 3, '#fef08a');
+    }
+
+    // Cabeça, longas mechas loiras esvoaçantes e gorro com estrelas rosas
+    const headY = 12 + bob + crouchY;
+    const lockSw = Math.round(coatWave * 0.5);
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    pxRect(g, cx - 12 + lockSw, headY + 6, 6, 15, hairPal.base);
+    pxRect(g, cx - 11 + lockSw, headY + 8, 3, 10, hairPal.hi);
+    pxRect(g, cx - 8, headY - 2, 18, 8, '#38bdf8');
+    pxRect(g, cx - 6, headY - 1, 14, 3, '#ffffff');
+    drawPixelStar(g, cx - 3, headY + 2, '#f472b6');
+    drawPixelStar(g, cx + 5, headY + 2, '#f472b6');
+    pxRect(g, cx + 1, headY + 10, 6, 2, '#082f49');
+    pxRect(g, cx + 3, headY + 10, 2, 2, '#38bdf8');
+
+  } else if (charId === 'diavolo') {
+    // ========================================================================
+    // DIAVOLO — CPS-3 STYLE (Cabelo Magenta Manchado, Renda, Epitaph)
+    // ========================================================================
+    const hairPal = { deep: '#701a45', dark: '#be185d', base: '#ec4899', hi: '#f9a8d4' };
+    const skinPal = { deep: '#8c4319', dark: '#bf6c34', base: '#eba065', hi: '#ffd0a1' };
+    const pantsPal = { deep: '#090d16', dark: '#1e1b4b', base: '#312e81', hi: '#4f46e5' };
+
+    // Cabelo longo magenta manchado esvoaçante atrás das costas
+    const hSw = coatWave;
+    drawPolygon(g, [
+      [cx - 10, 16 + bob + crouchY],
+      [cx - 2, 18 + bob + crouchY],
+      [cx - 14 + hSw, 84 + bob],
+      [cx - 26 + hSw, 80 + bob]
+    ], hairPal.base);
+    pxRect(g, cx - 20 + Math.round(hSw * 0.6), 34 + bob, 4, 4, '#000000');
+    pxRect(g, cx - 15 + Math.round(hSw * 0.8), 52 + bob, 4, 4, '#000000');
+    pxRect(g, cx - 21 + hSw, 68 + bob, 4, 4, '#000000');
+
+    // Pernas com calças listradas
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 12 + strideL, 119 + liftL, 8, 5.5, pantsPal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 12 + strideR, 119 + liftR, 8, 5.5, pantsPal);
+    pxRect(g, cx - 16 + strideL, 119, 12, 7, '#090d16');
+    pxRect(g, cx + 6 + strideR, 119, 14, 7, '#090d16');
+
+    // Torso musculoso com malha/renda escura
+    drawPolygon(g, [
+      [cx - 14, 34 + bob + crouchY],
+      [cx + 14, 34 + bob + crouchY],
+      [cx + 10, 63 + bob + crouchY],
+      [cx - 10, 63 + bob + crouchY]
+    ], skinPal.base);
+    pxRect(g, cx - 11, 37 + bob + crouchY, 9, 10, skinPal.hi);
+    pxRect(g, cx + 4, 37 + bob + crouchY, 8, 22 - crouchY, skinPal.dark);
+    for (let ry = 36; ry < 60; ry += 4) {
+      for (let rx = cx - 10; rx < cx + 10; rx += 4) {
+        pxRect(g, rx, ry + bob + crouchY, 2, 2, '#1e1b4b');
+      }
+    }
+
+    // Braço / Corte Carmesim
+    drawShadedLimb(g, cx - 13, 37 + bob, cx - 18, 55 + bob, 6, 5, skinPal);
+    drawShadedLimb(g, cx + 11, 37 + bob, cx + 22 + armExt, 43 + bob, 6, 5, skinPal);
+    if (armExt >= 16) {
+      pxRect(g, cx + 26 + armExt, 32 + bob, 14, 26, 'rgba(225, 29, 72, 0.7)');
+      pxRect(g, cx + 32 + armExt, 36 + bob, 10, 18, 'rgba(254, 205, 211, 0.9)');
+    }
+
+    // Cabeça + Epitaph na testa
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    pxRect(g, cx - 8, headY, 18, 7, hairPal.base);
+    pxRect(g, cx - 4, headY + 2, 3, 3, '#000000');
+    pxRect(g, cx + 4, headY + 2, 3, 3, '#000000');
+    if (pose === 'block' || pose === 'special' || pose === 'ult') {
+      pxRect(g, cx + 1, headY + 2, 5, 4, '#fda4af');
+      pxRect(g, cx + 2, headY + 3, 3, 2, '#10b981');
+    }
+    pxRect(g, cx + 1, headY + 10, 6, 2, '#10b981');
+    pxRect(g, cx + 3, headY + 10, 2, 2, '#fef08a');
+
+  } else if (charId === 'dio') {
+    // ========================================================================
+    // DIO BRANDO — CPS-3 STYLE (Jaqueta Amarela, Corações Verdes, Cabelo Loiro)
+    // ========================================================================
+    const goldPal = { deep: '#713f12', dark: '#ca8a04', base: '#facc15', hi: '#fef08a' };
+    const skinPal = { deep: '#8c4319', dark: '#bf6c34', base: '#eba065', hi: '#ffd0a1' };
+    const greenPal = { dark: '#065f46', base: '#10b981', hi: '#6ee7b7' };
+
+    // Pernas com calças amarelas justas, joelheiras de coração e sapatos pontudos verdes
+    drawShadedLimb(g, cx - 8, 65 + bob + crouchY, cx - 14 + strideL, 119 + liftL, 8.5, 6, goldPal);
+    drawShadedLimb(g, cx + 8, 65 + bob + crouchY, cx + 14 + strideR, 119 + liftR, 8.5, 6, goldPal);
+    // Joelheiras verdes
+    pxRect(g, cx - 14 + Math.round(strideL * 0.6), 91 + liftL, 6, 5, greenPal.base);
+    pxRect(g, cx + 9 + Math.round(strideR * 0.6), 91 + liftR, 6, 5, greenPal.base);
+    // Sapatos pontudos verdes
+    drawPolygon(g, [[cx - 19 + strideL, 119], [cx - 9 + strideL, 119], [cx - 6 + strideL, 126], [cx - 21 + strideL, 126]], greenPal.dark);
+    drawPolygon(g, [[cx + 9 + strideR, 119], [cx + 19 + strideR, 119], [cx + 29 + strideR, 126], [cx + 8 + strideR, 126]], greenPal.base);
+
+    // Torso musculoso com regata preta cavada e suspensórios dourados
+    drawPolygon(g, [[cx - 13, 34 + bob + crouchY], [cx + 13, 34 + bob + crouchY], [cx + 10, 63 + bob + crouchY], [cx - 10, 63 + bob + crouchY]], skinPal.base);
+    pxRect(g, cx - 8, 36 + bob + crouchY, 16, 22 - crouchY, '#0f172a');
+    pxRect(g, cx - 10, 36 + bob + crouchY, 3, 24 - crouchY, goldPal.base);
+    pxRect(g, cx + 7, 36 + bob + crouchY, 3, 24 - crouchY, goldPal.base);
+    // Cinto verde com fivela de coração dourada
+    pxRect(g, cx - 11, 59 + bob + crouchY, 22, 5, greenPal.base);
+    pxRect(g, cx - 2, 58 + bob + crouchY, 6, 6, goldPal.hi);
+
+    // Jaqueta curta amarela aberta com abas esvoaçantes
+    const jSw = coatWave;
+    drawPolygon(g, [[cx - 16, 33 + bob + crouchY], [cx - 9, 34 + bob + crouchY], [cx - 18 + jSw, 74 + bob], [cx - 26 + jSw, 70 + bob]], goldPal.base);
+    drawPolygon(g, [[cx + 9, 34 + bob + crouchY], [cx + 16, 33 + bob + crouchY], [cx + 24 + jSw, 70 + bob], [cx + 16 + jSw, 74 + bob]], goldPal.dark);
+
+    // Braços musculosos com pulseiras douradas
+    drawShadedLimb(g, cx - 14, 36 + bob, cx - 22, 54 + bob, 6.5, 5.5, skinPal);
+    pxRect(g, cx - 25, 50 + bob, 6, 4, goldPal.hi);
+    drawShadedLimb(g, cx + 12, 36 + bob, cx + 22 + armExt, 42 + bob, 6.5, 5.5, skinPal);
+    pxRect(g, cx + 18 + armExt, 39 + bob, 5, 6, goldPal.hi);
+    if (armExt >= 16) {
+      pxRect(g, cx + 28 + armExt, 35 + bob, 14, 14, 'rgba(250, 204, 21, 0.65)');
+    }
+
+    // Cabeça, cabelo loiro espetado para trás e tiara com coração verde
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    drawPolygon(g, [[cx - 11, headY + 2], [cx + 8, headY - 2], [cx + 10, headY + 6], [cx - 14 + Math.round(jSw * 0.4), headY + 13]], goldPal.base);
+    pxRect(g, cx - 7, headY, 14, 3, goldPal.hi);
+    // Tiara com coração verde na testa
+    pxRect(g, cx - 6, headY + 5, 14, 2, goldPal.hi);
+    pxRect(g, cx + 1, headY + 4, 4, 4, greenPal.base);
+    // Olhos vermelhos vampíricos e sorriso arrogante
+    pxRect(g, cx + 1, headY + 9, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 9, 2, 2, '#ef4444');
+    pxRect(g, cx + 2, headY + 14, 5, 2, '#ffffff');
+
+  } else if (charId === 'giorno') {
+    // ========================================================================
+    // GIORNO GIOVANNA — CPS-3 STYLE (Terno Magenta, 3 Rolos Dourados & Joaninhas)
+    // ========================================================================
+    const suitPal = { deep: '#701a45', dark: '#be185d', base: '#ec4899', hi: '#f9a8d4' };
+    const hairPal = { deep: '#854d0e', dark: '#ca8a04', base: '#facc15', hi: '#fef9c3' };
+    const skinPal = { deep: '#9c5a2b', dark: '#cf8955', base: '#f7c694', hi: '#ffe4c4' };
+
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 11 + strideL, 119 + liftL, 7.5, 5.5, suitPal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 11 + strideR, 119 + liftR, 7.5, 5.5, suitPal);
+    pxRect(g, cx - 16 + strideL, 119, 13, 7, '#1e1b4b');
+    pxRect(g, cx + 6 + strideR, 119, 15, 7, '#1e1b4b');
+
+    // Paletó magenta com abertura de coração no peito e broches de joaninha
+    drawPolygon(g, [[cx - 14, 34 + bob + crouchY], [cx + 14, 34 + bob + crouchY], [cx + 15, 76 + bob + crouchY], [cx - 15, 76 + bob + crouchY]], suitPal.base);
+    pxRect(g, cx - 12, 36 + bob + crouchY, 5, 36 - crouchY, suitPal.hi);
+    // Decote em coração mostrando o peito
+    drawPolygon(g, [[cx - 3, 37 + bob + crouchY], [cx + 6, 37 + bob + crouchY], [cx + 2, 48 + bob + crouchY]], skinPal.base);
+    // Broches de joaninha azul-turquesa e dourada
+    pxRect(g, cx - 9, 44 + bob + crouchY, 4, 4, '#0284c7');
+    pxRect(g, cx + 8, 44 + bob + crouchY, 4, 4, '#0284c7');
+
+    // Braços e pose elegante
+    drawShadedLimb(g, cx - 13, 37 + bob, cx - 18, 56 + bob, 6, 5, suitPal);
+    drawShadedLimb(g, cx + 11, 37 + bob, cx + 22 + armExt, 43 + bob, 6, 5, suitPal);
+    pxRect(g, cx + 20 + armExt, 39 + bob, 8, 7, skinPal.base);
+
+    // Cabeça + Trança dourada + 3 Rolos de Cabelo icônicos na testa
+    const headY = 12 + bob + crouchY;
+    const braidSw = Math.round(coatWave * 0.4);
+    pxRect(g, cx - 11 + braidSw, headY + 10, 4, 18, hairPal.base);
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    pxRect(g, cx - 8, headY + 1, 17, 6, hairPal.base);
+    // Os 3 rolos de cabelo (donuts)
+    pxRect(g, cx - 2, headY - 1, 4, 5, hairPal.hi);
+    pxRect(g, cx + 3, headY - 1, 4, 5, hairPal.hi);
+    pxRect(g, cx + 8, headY, 4, 5, hairPal.base);
+    pxRect(g, cx + 1, headY + 9, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 9, 2, 2, '#10b981');
+
+  } else if (charId === 'josuke') {
+    // ========================================================================
+    // JOSUKE HIGASHIKATA — CPS-3 STYLE (Gakuran Longo Índigo & Topete Pompadour)
+    // ========================================================================
+    const coatPal = { deep: '#170d3b', dark: '#1e1b4b', base: '#312e81', hi: '#6366f1' };
+    const hairPal = { deep: '#020617', dark: '#0f172a', base: '#1e293b', hi: '#64748b' };
+    const skinPal = { deep: '#9c5a2b', dark: '#cf8955', base: '#f7c694', hi: '#ffe4c4' };
+
+    drawShadedLimb(g, cx - 8, 65 + bob + crouchY, cx - 13 + strideL, 119 + liftL, 8.5, 6, coatPal);
+    drawShadedLimb(g, cx + 8, 65 + bob + crouchY, cx + 13 + strideR, 119 + liftR, 8.5, 6, coatPal);
+    pxRect(g, cx - 17 + strideL, 119, 13, 7, '#0f172a');
+    pxRect(g, cx + 6 + strideR, 119, 15, 7, '#0f172a');
+
+    // Sobretudo escolar modificado longo com abas e camisa amarela por baixo
+    const hemSw = coatWave;
+    drawPolygon(g, [[cx - 16, 33 + bob + crouchY], [cx + 16, 33 + bob + crouchY], [cx + 22 + hemSw, 96 + bob], [cx - 22 + hemSw, 96 + bob]], coatPal.base);
+    pxRect(g, cx - 13, 36 + bob + crouchY, 6, 54 - crouchY, coatPal.hi);
+    // Camisa amarela-ouro no decote e broches dourados na gola
+    drawPolygon(g, [[cx - 4, 34 + bob + crouchY], [cx + 6, 34 + bob + crouchY], [cx + 3, 55 + bob + crouchY], [cx - 2, 55 + bob + crouchY]], '#facc15');
+    pxRect(g, cx - 9, 34 + bob + crouchY, 3, 3, '#facc15');
+    pxRect(g, cx + 8, 34 + bob + crouchY, 3, 3, '#facc15');
+
+    // Braços e punhos prontos para DORARARA
+    drawShadedLimb(g, cx - 14, 37 + bob, cx - 20, 55 + bob, 6.5, 5.5, coatPal);
+    drawShadedLimb(g, cx + 12, 37 + bob, cx + 22 + armExt, 42 + bob, 6.5, 5.5, coatPal);
+    pxRect(g, cx + 20 + armExt, 38 + bob, 9, 9, skinPal.base);
+
+    // Cabeça + Topete Pompadour gigante com brilho azul-prateado!
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 6, 14, 13, skinPal.base);
+    drawPolygon(g, [
+      [cx - 10, headY + 7],
+      [cx - 8, headY - 4],
+      [cx + 15, headY - 3],
+      [cx + 17, headY + 5],
+      [cx + 7, headY + 7]
+    ], hairPal.base);
+    pxRect(g, cx - 5, headY - 2, 18, 2, hairPal.hi);
+    pxRect(g, cx + 1, headY + 10, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 10, 2, 2, '#38bdf8');
+
+  } else if (charId === 'naruto') {
+    // ========================================================================
+    // NARUTO UZUMAKI — CPS-3 STYLE (Macacão Laranja & Preto, Bandana Konoha)
+    // ========================================================================
+    const orangePal = { deep: '#9a3412', dark: '#ea580c', base: '#f97316', hi: '#fdba74' };
+    const blackPal = { deep: '#020617', dark: '#0f172a', base: '#1e293b', hi: '#475569' };
+    const hairPal = { deep: '#a16207', dark: '#eab308', base: '#facc15', hi: '#fef9c3' };
+    const skinPal = { deep: '#9c4c1c', dark: '#c97236', base: '#f5a663', hi: '#ffd4a3' };
+
+    // Pernas laranjas com atadura branca na coxa e sandálias ninja azuis
+    drawShadedLimb(g, cx - 7, 65 + bob + crouchY, cx - 12 + strideL, 119 + liftL, 7.5, 5.5, orangePal);
+    drawShadedLimb(g, cx + 7, 65 + bob + crouchY, cx + 12 + strideR, 119 + liftR, 7.5, 5.5, orangePal);
+    pxRect(g, cx + 6 + Math.round(strideR * 0.6), 86 + liftR, 8, 5, '#ffffff');
+    pxRect(g, cx - 16 + strideL, 119, 12, 7, '#1d4ed8');
+    pxRect(g, cx + 6 + strideR, 119, 14, 7, '#1d4ed8');
+
+    // Jaqueta laranja e preta com zíper branco e redemoinho Uzumaki nas costas
+    drawPolygon(g, [[cx - 14, 34 + bob + crouchY], [cx + 14, 34 + bob + crouchY], [cx + 12, 65 + bob + crouchY], [cx - 12, 65 + bob + crouchY]], orangePal.base);
+    pxRect(g, cx - 14, 34 + bob + crouchY, 28, 12, blackPal.base);
+    pxRect(g, cx + 1, 35 + bob + crouchY, 2, 29 - crouchY, '#ffffff');
+    pxRect(g, cx - 12, 61 + bob + crouchY, 24, 4, blackPal.dark);
+
+    // Braços e Rasengan espiral azul-ciano na palma da mão durante golpes!
+    drawShadedLimb(g, cx - 13, 37 + bob, cx - 19, 54 + bob, 6, 5, orangePal);
+    drawShadedLimb(g, cx + 11, 37 + bob, cx + 22 + armExt, 43 + bob, 6, 5, orangePal);
+    pxRect(g, cx + 20 + armExt, 39 + bob, 8, 7, skinPal.base);
+    if (pose === 'heavy' || pose === 'ult' || armExt >= 16) {
+      pxRect(g, cx + 25 + armExt, 30 + bob, 16, 16, '#38bdf8');
+      pxRect(g, cx + 28 + armExt, 33 + bob, 10, 10, '#e0f2fe');
+      pxRect(g, cx + 31 + armExt, 36 + bob, 4, 4, '#ffffff');
+    }
+
+    // Cabeça, cabelo loiro espetado, bandana de Konoha e risquinhos de raposa
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 5, 14, 14, skinPal.base);
+    // Risquinhos de raposa na bochecha
+    pxRect(g, cx + 2, headY + 13, 4, 1, '#9a3412');
+    pxRect(g, cx + 2, headY + 15, 4, 1, '#9a3412');
+    // Bandana azul com placa metálica
+    pxRect(g, cx - 7, headY + 4, 16, 4, '#1d4ed8');
+    pxRect(g, cx - 1, headY + 4, 8, 4, '#cbd5e1');
+    const bandSw = Math.round(coatWave * 0.5);
+    pxRect(g, cx - 14 + bandSw, headY + 6, 7, 3, '#1d4ed8');
+    // Espetos de cabelo loiro
+    drawPolygon(g, [[cx - 10, headY + 4], [cx - 6, headY - 5], [cx - 1, headY + 3], [cx + 3, headY - 6], [cx + 7, headY + 3], [cx + 12, headY - 3], [cx + 10, headY + 4]], hairPal.base);
+    pxRect(g, cx - 4, headY - 2, 12, 2, hairPal.hi);
+    pxRect(g, cx + 1, headY + 9, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 9, 2, 2, '#38bdf8');
+
+  } else if (charId === 'goku') {
+    // ========================================================================
+    // SON GOKU (SUPER SAIYAJIN) — CPS-3 STYLE (Gi Laranja, Faixa Azul & Cabelo SSJ)
+    // ========================================================================
+    const giPal = { deep: '#9a3412', dark: '#ea580c', base: '#f97316', hi: '#fdba74' };
+    const bluePal = { deep: '#172554', dark: '#1e3a8a', base: '#2563eb', hi: '#60a5fa' };
+    const ssjPal = { deep: '#a16207', dark: '#eab308', base: '#fde047', hi: '#fefce8' };
+    const skinPal = { deep: '#9c4c1c', dark: '#c97236', base: '#f5a663', hi: '#ffd4a3' };
+
+    // Calças largas laranjas do Gi e botas azuis com detalhes amarelos
+    drawShadedLimb(g, cx - 8, 65 + bob + crouchY, cx - 14 + strideL, 118 + liftL, 9.5, 6.5, giPal);
+    drawShadedLimb(g, cx + 8, 65 + bob + crouchY, cx + 14 + strideR, 118 + liftR, 9.5, 6.5, giPal);
+    pxRect(g, cx - 18 + strideL, 114, 13, 12, bluePal.dark);
+    pxRect(g, cx - 16 + strideL, 115, 9, 2, '#facc15');
+    pxRect(g, cx + 6 + strideR, 114, 15, 12, bluePal.base);
+    pxRect(g, cx + 8 + strideR, 115, 11, 2, '#facc15');
+
+    // Tronco musculoso com Gi laranja, camiseta azul interna e faixa azul esvoaçante
+    drawPolygon(g, [[cx - 15, 34 + bob + crouchY], [cx + 15, 34 + bob + crouchY], [cx + 11, 63 + bob + crouchY], [cx - 11, 63 + bob + crouchY]], giPal.base);
+    drawPolygon(g, [[cx - 5, 34 + bob + crouchY], [cx + 6, 34 + bob + crouchY], [cx + 2, 46 + bob + crouchY]], bluePal.base);
+    pxRect(g, cx - 12, 37 + bob + crouchY, 7, 16, giPal.hi);
+    // Faixa azul na cintura com pontas balançando
+    pxRect(g, cx - 12, 59 + bob + crouchY, 24, 5, bluePal.base);
+    const sashSw = Math.round(coatWave * 0.5);
+    drawPolygon(g, [[cx - 10, 62 + bob + crouchY], [cx - 18 + sashSw, 78 + bob], [cx - 13 + sashSw, 79 + bob], [cx - 6, 63 + bob + crouchY]], bluePal.hi);
+
+    // Braços musculosos com munhequeiras azuis
+    drawShadedLimb(g, cx - 14, 36 + bob, cx - 21, 54 + bob, 6.5, 5.5, skinPal);
+    pxRect(g, cx - 24, 49 + bob, 6, 5, bluePal.base);
+    drawShadedLimb(g, cx + 12, 36 + bob, cx + 22 + armExt, 42 + bob, 6.5, 5.5, skinPal);
+    pxRect(g, cx + 17 + armExt, 39 + bob, 6, 6, bluePal.base);
+    if (pose === 'ult' || armExt >= 16) {
+      pxRect(g, cx + 26 + armExt, 32 + bob, 14, 14, '#38bdf8');
+      pxRect(g, cx + 29 + armExt, 35 + bob, 8, 8, '#ffffff');
+    }
+
+    // Cabeça, cabelo dourado arrepiado Super Saiyajin e olhos esmeralda!
+    const headY = 12 + bob + crouchY;
+    pxRect(g, cx - 6, headY + 6, 14, 13, skinPal.base);
+    drawPolygon(g, [
+      [cx - 12, headY + 6],
+      [cx - 14, headY - 4],
+      [cx - 6, headY + 1],
+      [cx - 3, headY - 9],
+      [cx + 2, headY],
+      [cx + 7, headY - 8],
+      [cx + 11, headY + 1],
+      [cx + 16, headY - 2],
+      [cx + 11, headY + 7]
+    ], ssjPal.base);
+    pxRect(g, cx - 6, headY - 4, 14, 3, ssjPal.hi);
+    pxRect(g, cx + 1, headY + 10, 6, 2, '#000000');
+    pxRect(g, cx + 3, headY + 10, 2, 2, '#10b981');
+  }
+
+  // Passagem obrigatória de contorno preto puro 1px estilo Capcom CPS-3
+  applyCPS3Outline(g, W_SPR, H_SPR);
+
+  spriteCache[key] = c;
+  return c;
+}
+
+// ============================================================================
+// 4. SPRITES PROCEDURAIS DOS STANDS EM ESTILO CPS-3 DE CORPO INTEIRO (128x140)
+// ============================================================================
+function getStandSprite(charId, frame, attacking = false) {
+  const fIdx = frame % 8;
+  const key = `cps3_fullstand_${charId}_${fIdx}_${attacking ? 1 : 0}`;
+  if (spriteCache[key]) return spriteCache[key];
+
+  const W_SPR = 128;
+  const H_SPR = 140;
+  const { c, g } = createPixelCanvas(W_SPR, H_SPR);
+
+  const floatBob = [0, -1, -3, -4, -3, -2, 0, 1][fIdx];
+  const clothWave = [0, 2, 4, 5, 3, 1, -1, -2][fIdx];
+  const cx = attacking ? 62 : 58;
+
+  if (charId === 'jotaro') {
+    // ========================================================================
+    // STAR PLATINUM — CPS-3 HERITAGE FOR THE FUTURE EXACT PALETTE & POSE
+    // Corpo verde-menta & branco esculpido, cabelo espetado verde-petróleo escuro,
+    // cachecol e ombreiras douradas, faixa ciano-branca, joelheiras vermelhas
+    // ========================================================================
+    const bodyPal = { deep: '#064e3b', dark: '#10b981', base: '#6ee7b7', hi: '#ecfdf5' };
+    const hairPal = { deep: '#022c22', dark: '#064e3b', base: '#0f766e', hi: '#2dd4bf' };
+    const goldPal = { deep: '#92400e', dark: '#d97706', base: '#facc15', hi: '#fef08a' };
+    const bootPal = { deep: '#022c22', dark: '#0f766e', base: '#14b8a6', hi: '#99f6e4' };
+    const sashPal = { dark: '#0284c7', base: '#7dd3fc', hi: '#f0f9ff' };
+
+    // 1. Cabelo longo espetado varrendo para cima e para trás (como na imagem!)
+    const hSw = clothWave;
+    drawPolygon(g, [
+      [cx - 10, 14 + floatBob],
+      [cx + 6, 8 + floatBob],
+      [cx + 12, 2 + floatBob],
+      [cx + 14, 12 + floatBob],
+      [cx + 22, 11 + floatBob],
+      [cx + 18, 20 + floatBob],
+      [cx - 34 + hSw, 24 + floatBob],
+      [cx - 24 + hSw, 17 + floatBob],
+      [cx - 42 + hSw, 16 + floatBob]
+    ], hairPal.base);
+    pxRect(g, cx - 16 + Math.round(hSw * 0.4), 12 + floatBob, 24, 3, hairPal.hi);
+    pxRect(g, cx - 28 + hSw, 19 + floatBob, 20, 3, hairPal.deep);
+
+    // 2. Faixa / Tanga esvoaçante azul-ciano e branca atrás/ao lado do quadril
+    drawPolygon(g, [
+      [cx - 12, 66 + floatBob],
+      [cx + 10, 66 + floatBob],
+      [cx + 34 + clothWave, 96 + floatBob],
+      [cx + 18 + clothWave, 102 + floatBob],
+      [cx - 4, 86 + floatBob],
+      [cx - 18 - Math.round(clothWave * 0.5), 98 + floatBob]
+    ], sashPal.base);
+    drawDitherRect(g, cx + 6 + Math.round(clothWave * 0.4), 74 + floatBob, 16, 18, sashPal.hi, sashPal.base);
+    drawPolygon(g, [
+      [cx + 4, 68 + floatBob],
+      [cx + 34 + clothWave, 96 + floatBob],
+      [cx + 28 + clothWave, 98 + floatBob],
+      [cx + 1, 70 + floatBob]
+    ], sashPal.hi);
+
+    // 3. Pernas musculosas completas, joelheiras vermelhas e botas verde-petróleo
+    // Perna esquerda (recuada)
+    const lKneeX = cx - 14;
+    const lKneeY = 92 + floatBob;
+    const lFootX = cx - 22;
+    const lFootY = 124 + floatBob;
+    drawShadedLimb(g, cx - 7, 68 + floatBob, lKneeX, lKneeY, 8, 6.5, bodyPal);
+    drawShadedLimb(g, lKneeX, lKneeY, lFootX, lFootY, 6.5, 5, bootPal);
+    // Joelheira vermelha esquerda
+    pxRect(g, lKneeX - 5, lKneeY - 4, 9, 7, '#b91c1c');
+    pxRect(g, lKneeX - 4, lKneeY - 3, 5, 3, '#f87171');
+    // Bota esquerda
+    drawPolygon(g, [
+      [lFootX - 6, lFootY - 1],
+      [lFootX + 5, lFootY - 1],
+      [lFootX + 7, lFootY + 7],
+      [lFootX - 9, lFootY + 7]
+    ], bootPal.dark);
+
+    // Perna direita (avançada em postura heróica)
+    const rKneeX = cx + 8;
+    const rKneeY = 91 + floatBob;
+    const rFootX = cx + 18;
+    const rFootY = 126 + floatBob;
+    drawShadedLimb(g, cx + 6, 68 + floatBob, rKneeX, rKneeY, 9, 7, bodyPal);
+    drawShadedLimb(g, rKneeX, rKneeY, rFootX, rFootY, 7, 5.5, bootPal);
+    // Joelheira vermelha direita (destaque da imagem de referência)
+    pxRect(g, rKneeX - 5, rKneeY - 4, 10, 8, '#dc2626');
+    pxRect(g, rKneeX - 3, rKneeY - 3, 6, 3, '#fca5a5');
+    // Bota direita pontuda
+    drawPolygon(g, [
+      [rFootX - 5, rFootY - 1],
+      [rFootX + 5, rFootY - 1],
+      [rFootX + 14, rFootY + 7],
+      [rFootX - 6, rFootY + 7]
+    ], bootPal.dark);
+    pxRect(g, rFootX + 2, rFootY + 2, 7, 2, bootPal.hi);
+
+    // 4. Torso atlético verde-menta com peitoral e abdômen esculpidos
+    drawPolygon(g, [
+      [cx - 16, 33 + floatBob],
+      [cx + 16, 33 + floatBob],
+      [cx + 10, 69 + floatBob],
+      [cx - 10, 69 + floatBob]
+    ], bodyPal.base);
+    // Peitoral com brilho branco especular
+    pxRect(g, cx - 12, 37 + floatBob, 11, 11, bodyPal.hi);
+    pxRect(g, cx + 1, 37 + floatBob, 11, 11, bodyPal.hi);
+    pxRect(g, cx - 11, 46 + floatBob, 22, 2, bodyPal.dark);
+    // Gomos abdominais
+    pxRect(g, cx - 7, 50 + floatBob, 6, 4, bodyPal.hi);
+    pxRect(g, cx + 1, 50 + floatBob, 6, 4, bodyPal.hi);
+    pxRect(g, cx - 6, 56 + floatBob, 5, 4, bodyPal.hi);
+    pxRect(g, cx + 1, 56 + floatBob, 5, 4, bodyPal.hi);
+    pxRect(g, cx + 7, 36 + floatBob, 4, 30, bodyPal.dark);
+
+    // 5. Cachecol Dourado e Ombreiras Esculpidas (igual à imagem de referência!)
+    drawPolygon(g, [
+      [cx - 18, 28 + floatBob],
+      [cx + 22, 28 + floatBob],
+      [cx + 26, 36 + floatBob],
+      [cx - 15, 36 + floatBob]
+    ], goldPal.base);
+    pxRect(g, cx - 14, 29 + floatBob, 32, 3, goldPal.hi);
+    pxRect(g, cx - 12, 34 + floatBob, 34, 2, goldPal.dark);
+    // Ponta esvoaçante do cachecol dourado
+    drawPolygon(g, [
+      [cx + 16, 31 + floatBob],
+      [cx + 30 + Math.round(clothWave * 0.5), 39 + floatBob],
+      [cx + 25 + Math.round(clothWave * 0.5), 44 + floatBob],
+      [cx + 13, 35 + floatBob]
+    ], goldPal.dark);
+
+    // 6. Cabeça, Tiara Dourada e Rosto Determinado
+    pxRect(g, cx - 7, 15 + floatBob, 15, 15, bodyPal.base);
+    pxRect(g, cx - 4, 17 + floatBob, 9, 8, bodyPal.hi);
+    // Tiara dourada com gema ciano
+    pxRect(g, cx - 8, 14 + floatBob, 17, 3, goldPal.hi);
+    pxRect(g, cx + 1, 14 + floatBob, 4, 3, '#38bdf8');
+    // Olhos intensos e sobrancelha
+    pxRect(g, cx - 2, 19 + floatBob, 10, 2, hairPal.deep);
+    pxRect(g, cx, 21 + floatBob, 3, 2, '#0284c7');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#0284c7');
+
+    // 7. Braços Musculosos e Luvas Verde-Petróleo com Tachas Douradas
+    // Braço esquerdo (atrás)
+    drawShadedLimb(g, cx - 15, 35 + floatBob, cx - 22, 54 + floatBob, 6, 5, bodyPal);
+    pxRect(g, cx - 26, 52 + floatBob, 8, 9, bootPal.dark);
+
+    if (!attacking) {
+      // Braço direito estendido para frente com palma aberta / postura icônica da imagem!
+      const shX = cx + 16;
+      const shY = 36 + floatBob;
+      const elX = cx + 26;
+      const elY = 52 + floatBob;
+      const handX = cx + 44;
+      const handY = 48 + floatBob;
+      drawShadedLimb(g, shX, shY, elX, elY, 7, 6, bodyPal);
+      drawShadedLimb(g, elX, elY, handX, handY, 6, 5.5, bodyPal);
+      // Luva verde-petróleo com dedos articulados e brilho dourado
+      pxRect(g, handX - 2, handY - 5, 10, 9, bootPal.dark);
+      pxRect(g, handX + 1, handY - 8, 3, 4, bootPal.base);
+      pxRect(g, handX + 6, handY - 6, 5, 3, bootPal.base);
+      pxRect(g, handX + 7, handY - 2, 5, 3, bootPal.base);
+      pxRect(g, handX + 2, handY + 2, 4, 2, goldPal.base);
+    } else {
+      // Barragem ORA ORA de múltiplos punhos com contorno e rastros de velocidade
+      drawShadedLimb(g, cx + 14, 42 + floatBob, cx + 42, 42 + floatBob, 7.5, 6.5, bodyPal);
+      pxRect(g, cx + 38, 36 + floatBob, 12, 12, bootPal.dark);
+      pxRect(g, cx + 46, 38 + floatBob, 3, 8, goldPal.hi);
+
+      const pOff = (fIdx % 2) * 9;
+      // Punho fantasma superior
+      pxRect(g, cx + 26 + pOff, 22 + floatBob, 24, 11, bodyPal.base);
+      pxRect(g, cx + 28 + pOff, 23 + floatBob, 14, 4, bodyPal.hi);
+      pxRect(g, cx + 46 + pOff, 22 + floatBob, 9, 11, bootPal.dark);
+      pxRect(g, cx + 52 + pOff, 24 + floatBob, 3, 7, goldPal.base);
+      // Punho fantasma inferior
+      pxRect(g, cx + 30 - pOff, 58 + floatBob, 24, 11, bodyPal.base);
+      pxRect(g, cx + 32 - pOff, 59 + floatBob, 14, 4, bodyPal.hi);
+      pxRect(g, cx + 50 - pOff, 58 + floatBob, 9, 11, bootPal.dark);
+      pxRect(g, cx + 56 - pOff, 60 + floatBob, 3, 7, goldPal.base);
+    }
+
+  } else if (charId === 'kira') {
+    // ========================================================================
+    // KILLER QUEEN — CPS-3 CORPO INTEIRO (Felino Rosa-Pérola, Caveiras Douradas)
+    // ========================================================================
+    const kqPal = { deep: '#831843', dark: '#db2777', base: '#f472b6', hi: '#fdf2f8' };
+    const leatherPal = { deep: '#020617', dark: '#0f172a', base: '#1e293b', hi: '#475569' };
+    const goldPal = { dark: '#b45309', base: '#facc15', hi: '#fef08a' };
+
+    // Pernas felinas ágeis e botas pretas com fivelas douradas
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 15, 94 + floatBob, 7.5, 6, kqPal);
+    drawShadedLimb(g, cx - 15, 94 + floatBob, cx - 20, 126 + floatBob, 6, 4.5, leatherPal);
+    pxRect(g, cx - 26, 124 + floatBob, 12, 7, leatherPal.dark);
+
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 11, 93 + floatBob, 8, 6.5, kqPal);
+    drawShadedLimb(g, cx + 11, 93 + floatBob, cx + 16, 126 + floatBob, 6.5, 5, leatherPal);
+    pxRect(g, cx + 11, 124 + floatBob, 16, 7, leatherPal.dark);
+    pxRect(g, cx + 11, 98 + floatBob, 6, 4, goldPal.base);
+
+    // Tanga preta e cinto com emblema de caveira dourada
+    drawPolygon(g, [
+      [cx - 12, 65 + floatBob],
+      [cx + 12, 65 + floatBob],
+      [cx + 8, 80 + floatBob],
+      [cx - 8, 80 + floatBob]
+    ], leatherPal.dark);
+    pxRect(g, cx - 13, 63 + floatBob, 26, 5, goldPal.base);
+    pxRect(g, cx - 4, 62 + floatBob, 8, 7, goldPal.hi);
+    pxRect(g, cx - 2, 64 + floatBob, 2, 2, '#000000');
+    pxRect(g, cx + 1, 64 + floatBob, 2, 2, '#000000');
+
+    // Torso atlético rosa-pérola com sombreamento muscular
+    drawPolygon(g, [
+      [cx - 16, 33 + floatBob],
+      [cx + 16, 33 + floatBob],
+      [cx + 11, 64 + floatBob],
+      [cx - 11, 64 + floatBob]
+    ], kqPal.base);
+    pxRect(g, cx - 12, 36 + floatBob, 10, 11, kqPal.hi);
+    pxRect(g, cx + 1, 36 + floatBob, 10, 11, kqPal.hi);
+    pxRect(g, cx - 7, 50 + floatBob, 14, 9, kqPal.hi);
+
+    // Cabeça felina, orelhas pontudas e olhos dourados
+    drawPolygon(g, [[cx - 9, 16 + floatBob], [cx - 6, 6 + floatBob], [cx - 2, 16 + floatBob]], kqPal.base);
+    drawPolygon(g, [[cx + 2, 16 + floatBob], [cx + 6, 6 + floatBob], [cx + 9, 16 + floatBob]], kqPal.base);
+    pxRect(g, cx - 8, 15 + floatBob, 16, 17, kqPal.base);
+    pxRect(g, cx - 5, 17 + floatBob, 10, 8, kqPal.hi);
+    pxRect(g, cx - 1, 20 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 21 + floatBob, 3, 2, '#facc15');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#facc15');
+
+    // Braços e luvas de couro preto com caveiras douradas nos punhos
+    drawShadedLimb(g, cx - 15, 35 + floatBob, cx - 22, 54 + floatBob, 6, 5, kqPal);
+    pxRect(g, cx - 26, 51 + floatBob, 8, 10, leatherPal.dark);
+    const punchX = attacking ? cx + 44 : cx + 28;
+    const punchY = attacking ? 42 + floatBob : 48 + floatBob;
+    drawShadedLimb(g, cx + 14, 36 + floatBob, punchX, punchY, 6.5, 5.5, kqPal);
+    pxRect(g, punchX - 3, punchY - 5, 11, 10, leatherPal.dark);
+    pxRect(g, punchX + 1, punchY - 2, 4, 4, goldPal.base);
+    if (attacking) {
+      // Bolha de ar explosiva Stray Cat na frente do punho!
+      pxRect(g, punchX + 14, punchY - 8, 16, 16, 'rgba(244, 114, 182, 0.55)');
+      pxRect(g, punchX + 17, punchY - 5, 10, 10, '#fef08a');
+    }
+
+  } else if (charId === 'wonder') {
+    // ========================================================================
+    // WONDER OF U — CPS-3 CORPO INTEIRO (Traje de Médico-Chefe & Destroços)
+    // ========================================================================
+    const suitPal = { deep: '#090d16', dark: '#1e293b', base: '#334155', hi: '#64748b' };
+    const scarfPal = { dark: '#b45309', base: '#f59e0b', hi: '#fef08a' };
+
+    // Pernas do terno escuro e sapatos sociais
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 12, 124 + floatBob, 7, 5, suitPal);
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 12, 124 + floatBob, 7, 5, suitPal);
+    pxRect(g, cx - 18, 123 + floatBob, 12, 6, '#090d16');
+    pxRect(g, cx + 8, 123 + floatBob, 14, 6, '#090d16');
+
+    // Sobretudo longo com abas esvoaçantes
+    drawPolygon(g, [
+      [cx - 16, 33 + floatBob],
+      [cx + 16, 33 + floatBob],
+      [cx + 22 + clothWave, 102 + floatBob],
+      [cx - 22 + clothWave, 102 + floatBob]
+    ], suitPal.base);
+    pxRect(g, cx - 13, 36 + floatBob, 6, 60, suitPal.hi);
+    pxRect(g, cx + 1, 42 + floatBob, 3, 3, '#facc15');
+    pxRect(g, cx + 1, 52 + floatBob, 3, 3, '#facc15');
+
+    // Cachecol dourado/âmbar
+    pxRect(g, cx - 13, 30 + floatBob, 26, 6, scarfPal.base);
+    drawPolygon(g, [
+      [cx - 12, 32 + floatBob],
+      [cx - 38 + clothWave, 40 + floatBob],
+      [cx - 34 + clothWave, 48 + floatBob],
+      [cx - 10, 36 + floatBob]
+    ], scarfPal.hi);
+
+    // Cabeça mecânica segmentada, orelhas douradas e chapéu-coco
+    pxRect(g, cx - 7, 15 + floatBob, 15, 15, suitPal.dark);
+    pxRect(g, cx - 10, 19 + floatBob, 3, 6, '#facc15');
+    pxRect(g, cx + 8, 19 + floatBob, 3, 6, '#facc15');
+    pxRect(g, cx, 20 + floatBob, 8, 3, '#ef4444');
+    pxRect(g, cx + 2, 21 + floatBob, 3, 1, '#fef08a');
+    // Chapéu-coco
+    pxRect(g, cx - 13, 13 + floatBob, 27, 3, suitPal.deep);
+    pxRect(g, cx - 9, 5 + floatBob, 19, 8, suitPal.base);
+    pxRect(g, cx - 9, 11 + floatBob, 19, 2, '#facc15');
+
+    // Braço com bengala e destroços da calamidade orbitando
+    drawShadedLimb(g, cx + 12, 37 + floatBob, cx + 26, 46 + floatBob, 5.5, 4.5, suitPal);
+    pxRect(g, cx + 26, 44 + floatBob, 3, 82, '#cbd5e1');
+    const orb = (fIdx % 4) * 4;
+    pxRect(g, cx - 34, 28 - orb + floatBob, 8, 8, '#ef4444');
+    pxRect(g, cx + 32, 24 + orb + floatBob, 7, 7, '#f59e0b');
+    pxRect(g, cx - 28, 76 + orb + floatBob, 7, 7, '#38bdf8');
+    if (attacking) {
+      pxRect(g, cx + 36, 36 + floatBob, 24, 18, 'rgba(239, 68, 68, 0.65)');
+    }
+
+  } else if (charId === 'johnny') {
+    // ========================================================================
+    // TUSK ACT 4 — CPS-3 CORPO INTEIRO (Colosso Rosa & Ouro, Cortinas & Estrelas)
+    // ========================================================================
+    const tPal = { deep: '#701a45', dark: '#be185d', base: '#ec4899', hi: '#fbcfe8' };
+    const goldPal = { dark: '#b45309', base: '#facc15', hi: '#fef9c3' };
+
+    // Pernas blindadas e pés-casco dourados
+    drawShadedLimb(g, cx - 9, 76 + floatBob, cx - 15, 124 + floatBob, 9, 7, tPal);
+    drawShadedLimb(g, cx + 9, 76 + floatBob, cx + 15, 124 + floatBob, 9, 7, tPal);
+    pxRect(g, cx - 22, 122 + floatBob, 14, 8, goldPal.base);
+    pxRect(g, cx + 9, 122 + floatBob, 16, 8, goldPal.base);
+
+    // Saia de cortinas verticais douradas e magenta balançando
+    pxRect(g, cx - 24, 68 + floatBob, 48, 22, goldPal.base);
+    for (let fx = cx - 22; fx <= cx + 18; fx += 7) {
+      const sway = Math.round(clothWave * 0.4);
+      pxRect(g, fx + sway, 70 + floatBob, 3, 20, tPal.deep);
+      pxRect(g, fx + 3 + sway, 70 + floatBob, 2, 20, goldPal.hi);
+    }
+
+    // Torso monumental largo com placas peitorais e estrelas
+    drawPolygon(g, [
+      [cx - 26, 28 + floatBob],
+      [cx + 26, 28 + floatBob],
+      [cx + 20, 70 + floatBob],
+      [cx - 20, 70 + floatBob]
+    ], tPal.base);
+    pxRect(g, cx - 20, 32 + floatBob, 18, 16, tPal.hi);
+    pxRect(g, cx + 2, 32 + floatBob, 18, 16, tPal.hi);
+    drawPixelStar(g, cx - 11, 40 + floatBob, goldPal.hi);
+    drawPixelStar(g, cx + 11, 40 + floatBob, goldPal.hi);
+
+    // Ombreiras gigantes com estrelas douradas
+    pxRect(g, cx - 36, 22 + floatBob, 14, 18, tPal.base);
+    drawPixelStar(g, cx - 29, 31 + floatBob, goldPal.base);
+    pxRect(g, cx + 22, 22 + floatBob, 14, 18, tPal.base);
+    drawPixelStar(g, cx + 29, 31 + floatBob, goldPal.base);
+
+    // Cabeça encapuzada com visor ciano e chifres estelares
+    pxRect(g, cx - 10, 12 + floatBob, 20, 17, tPal.hi);
+    pxRect(g, cx - 12, 8 + floatBob, 4, 6, goldPal.base);
+    pxRect(g, cx + 8, 8 + floatBob, 4, 6, goldPal.base);
+    pxRect(g, cx - 3, 18 + floatBob, 10, 3, '#082f49');
+    pxRect(g, cx, 19 + floatBob, 6, 2, '#38bdf8');
+
+    // Braços colossais e anéis de Rotação Infinita
+    drawShadedLimb(g, cx - 24, 34 + floatBob, cx - 30, 58 + floatBob, 8, 7, tPal);
+    const armX = attacking ? cx + 48 : cx + 32;
+    drawShadedLimb(g, cx + 22, 34 + floatBob, armX, 46 + floatBob, 8.5, 7.5, tPal);
+    pxRect(g, armX - 4, 40 + floatBob, 12, 12, goldPal.base);
+    if (attacking) {
+      pxRect(g, armX + 10, 34 + floatBob, 18, 24, 'rgba(56, 189, 248, 0.65)');
+      pxRect(g, armX + 14, 38 + floatBob, 10, 16, '#fef08a');
+    }
+
+  } else if (charId === 'diavolo') {
+    // ========================================================================
+    // KING CRIMSON — CPS-3 CORPO INTEIRO (Grade Branca, Epitaph na Testa)
+    // ========================================================================
+    const kcPal = { deep: '#4c0519', dark: '#9f1239', base: '#e11d48', hi: '#fda4af' };
+
+    // Pernas musculosas com grade branca e botas carmesim
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 14, 94 + floatBob, 8, 6.5, kcPal);
+    drawShadedLimb(g, cx - 14, 94 + floatBob, cx - 20, 125 + floatBob, 6.5, 5, kcPal);
+    pxRect(g, cx - 26, 123 + floatBob, 13, 7, kcPal.deep);
+
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 11, 93 + floatBob, 8.5, 7, kcPal);
+    drawShadedLimb(g, cx + 11, 93 + floatBob, cx + 17, 125 + floatBob, 7, 5.5, kcPal);
+    pxRect(g, cx + 12, 123 + floatBob, 15, 7, kcPal.deep);
+
+    // Torso carmesim com padrão de grade branca característico
+    drawPolygon(g, [
+      [cx - 17, 33 + floatBob],
+      [cx + 17, 33 + floatBob],
+      [cx + 11, 68 + floatBob],
+      [cx - 11, 68 + floatBob]
+    ], kcPal.base);
+    for (let gy = 36; gy <= 64; gy += 7) {
+      pxRect(g, cx - 13, gy + floatBob, 26, 1, '#f8fafc');
+    }
+    for (let gx = cx - 10; gx <= cx + 10; gx += 7) {
+      pxRect(g, gx, 35 + floatBob, 1, 31, '#f8fafc');
+    }
+
+    // Cabeça feroz + Epitaph (segundo rosto na testa com olhos esmeralda)
+    pxRect(g, cx - 9, 13 + floatBob, 18, 20, kcPal.base);
+    pxRect(g, cx - 4, 14 + floatBob, 8, 7, kcPal.hi);
+    // Olhos do Epitaph
+    pxRect(g, cx - 2, 16 + floatBob, 2, 2, '#10b981');
+    pxRect(g, cx + 2, 16 + floatBob, 2, 2, '#10b981');
+    // Olhos principais do King Crimson e boca cerrando dentes
+    pxRect(g, cx - 1, 22 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 23 + floatBob, 3, 2, '#10b981');
+    pxRect(g, cx + 5, 23 + floatBob, 3, 2, '#10b981');
+    pxRect(g, cx, 28 + floatBob, 7, 3, '#ffffff');
+
+    // Braços e Corte Carmesim
+    drawShadedLimb(g, cx - 16, 35 + floatBob, cx - 23, 55 + floatBob, 6.5, 5, kcPal);
+    const armX = attacking ? cx + 46 : cx + 29;
+    drawShadedLimb(g, cx + 15, 36 + floatBob, armX, 42 + floatBob, 7, 6, kcPal);
+    if (attacking) {
+      drawPolygon(g, [
+        [armX + 6, 24 + floatBob],
+        [armX + 26, 42 + floatBob],
+        [armX + 6, 64 + floatBob],
+        [armX + 12, 42 + floatBob]
+      ], '#f8fafc');
+    }
+
+  } else if (charId === 'dio') {
+    // ========================================================================
+    // THE WORLD — CPS-3 CORPO INTEIRO (Armadura Dourada, Tanques & Corações)
+    // ========================================================================
+    const twPal = { deep: '#713f12', dark: '#ca8a04', base: '#facc15', hi: '#fef9c3' };
+    const grayPal = { dark: '#1e293b', base: '#475569', hi: '#94a3b8' };
+    const greenPal = { dark: '#065f46', base: '#10b981', hi: '#6ee7b7' };
+
+    // Tanques de oxigênio cinzas nas costas
+    pxRect(g, cx - 20, 32 + floatBob, 7, 26, grayPal.base);
+    pxRect(g, cx - 19, 34 + floatBob, 3, 20, grayPal.hi);
+
+    // Pernas musculosas douradas, joelheiras de coração e botas douradas
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 14, 94 + floatBob, 8, 6.5, twPal);
+    drawShadedLimb(g, cx - 14, 94 + floatBob, cx - 20, 125 + floatBob, 6.5, 5, twPal);
+    pxRect(g, cx - 18, 91 + floatBob, 8, 7, greenPal.base);
+    pxRect(g, cx - 26, 123 + floatBob, 13, 7, twPal.dark);
+
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 11, 93 + floatBob, 8.5, 7, twPal);
+    drawShadedLimb(g, cx + 11, 93 + floatBob, cx + 17, 125 + floatBob, 7, 5.5, twPal);
+    pxRect(g, cx + 7, 90 + floatBob, 9, 8, greenPal.hi);
+    pxRect(g, cx + 12, 123 + floatBob, 15, 7, twPal.dark);
+
+    // Tanga cinza e cinto com coração verde
+    drawPolygon(g, [[cx - 12, 65 + floatBob], [cx + 12, 65 + floatBob], [cx + 8, 80 + floatBob], [cx - 8, 80 + floatBob]], grayPal.dark);
+    pxRect(g, cx - 13, 63 + floatBob, 26, 5, twPal.hi);
+    pxRect(g, cx - 3, 62 + floatBob, 7, 7, greenPal.base);
+
+    // Torso monumental dourado com suspensórios cinza-escuro
+    drawPolygon(g, [[cx - 17, 33 + floatBob], [cx + 17, 33 + floatBob], [cx + 11, 64 + floatBob], [cx - 11, 64 + floatBob]], twPal.base);
+    pxRect(g, cx - 12, 36 + floatBob, 10, 11, twPal.hi);
+    pxRect(g, cx + 1, 36 + floatBob, 10, 11, twPal.hi);
+    pxRect(g, cx - 11, 34 + floatBob, 4, 28, grayPal.dark);
+    pxRect(g, cx + 7, 34 + floatBob, 4, 28, grayPal.dark);
+
+    // Cabeça com capacete triangular icônico de The World e olhos vermelhos
+    drawPolygon(g, [[cx - 10, 22 + floatBob], [cx - 7, 9 + floatBob], [cx + 8, 9 + floatBob], [cx + 10, 22 + floatBob]], twPal.hi);
+    pxRect(g, cx - 7, 18 + floatBob, 15, 13, grayPal.base);
+    pxRect(g, cx - 1, 20 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 21 + floatBob, 3, 2, '#ef4444');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#ef4444');
+    pxRect(g, cx + 1, 27 + floatBob, 5, 4, greenPal.base);
+
+    // Braços e barragem MUDA MUDA
+    drawShadedLimb(g, cx - 16, 35 + floatBob, cx - 23, 55 + floatBob, 6.5, 5.5, twPal);
+    if (!attacking) {
+      drawShadedLimb(g, cx + 15, 36 + floatBob, cx + 32, 46 + floatBob, 7, 6, twPal);
+      pxRect(g, cx + 30, 41 + floatBob, 10, 10, grayPal.hi);
+    } else {
+      const pOff = (fIdx % 2) * 9;
+      drawShadedLimb(g, cx + 14, 42 + floatBob, cx + 44, 42 + floatBob, 7.5, 6.5, twPal);
+      pxRect(g, cx + 28 + pOff, 24 + floatBob, 24, 10, twPal.hi);
+      pxRect(g, cx + 30 - pOff, 56 + floatBob, 24, 10, twPal.hi);
+    }
+
+  } else if (charId === 'giorno') {
+    // ========================================================================
+    // GOLD EXPERIENCE REQUIEM — CPS-3 CORPO INTEIRO (Marfim, Ouro & Turquesa)
+    // ========================================================================
+    const gerPal = { deep: '#78350f', dark: '#d97706', base: '#fde047', hi: '#fefce8' };
+    const tealPal = { dark: '#0f766e', base: '#14b8a6', hi: '#99f6e4' };
+
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 14, 124 + floatBob, 7.5, 5.5, gerPal);
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 14, 124 + floatBob, 8, 5.5, gerPal);
+    pxRect(g, cx - 18, 91 + floatBob, 7, 7, tealPal.base);
+    pxRect(g, cx + 8, 91 + floatBob, 7, 7, tealPal.base);
+
+    // Torso esguio marfim-dourado com placas turquesa e joaninhas
+    drawPolygon(g, [[cx - 16, 33 + floatBob], [cx + 16, 33 + floatBob], [cx + 10, 68 + floatBob], [cx - 10, 68 + floatBob]], gerPal.hi);
+    pxRect(g, cx - 12, 36 + floatBob, 10, 11, tealPal.base);
+    pxRect(g, cx + 2, 36 + floatBob, 10, 11, tealPal.base);
+    pxRect(g, cx - 3, 52 + floatBob, 6, 6, '#e11d48');
+
+    // Cabeça com coroa pontuda de Requiem e olhos vermelhos intensos
+    drawPolygon(g, [[cx - 9, 24 + floatBob], [cx - 6, 7 + floatBob], [cx, 13 + floatBob], [cx + 6, 7 + floatBob], [cx + 9, 24 + floatBob]], gerPal.hi);
+    pxRect(g, cx - 7, 17 + floatBob, 15, 14, gerPal.base);
+    pxRect(g, cx - 1, 20 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 21 + floatBob, 3, 2, '#ef4444');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#ef4444');
+
+    drawShadedLimb(g, cx - 15, 35 + floatBob, cx - 22, 54 + floatBob, 6, 5, gerPal);
+    const armX = attacking ? cx + 44 : cx + 28;
+    drawShadedLimb(g, cx + 14, 36 + floatBob, armX, 44 + floatBob, 6.5, 5.5, gerPal);
+    pxRect(g, armX - 2, 39 + floatBob, 10, 10, tealPal.hi);
+
+  } else if (charId === 'josuke') {
+    // ========================================================================
+    // CRAZY DIAMOND — CPS-3 CORPO INTEIRO (Rosa, Azul-Celeste & Corações)
+    // ========================================================================
+    const cdPink = { deep: '#831843', dark: '#db2777', base: '#f472b6', hi: '#fbcfe8' };
+    const cdBlue = { dark: '#0284c7', base: '#38bdf8', hi: '#bae6fd' };
+    const silverPal = { dark: '#64748b', base: '#cbd5e1', hi: '#ffffff' };
+
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 15, 124 + floatBob, 8, 6, cdPink);
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 15, 124 + floatBob, 8.5, 6, cdPink);
+    pxRect(g, cx - 18, 91 + floatBob, 8, 7, cdBlue.base);
+    pxRect(g, cx + 8, 91 + floatBob, 8, 7, cdBlue.base);
+
+    // Torso atlético rosa e armadura peitoral azul-celeste com corações prateados
+    drawPolygon(g, [[cx - 17, 33 + floatBob], [cx + 17, 33 + floatBob], [cx + 11, 68 + floatBob], [cx - 11, 68 + floatBob]], cdPink.base);
+    pxRect(g, cx - 13, 36 + floatBob, 11, 12, cdBlue.base);
+    pxRect(g, cx + 2, 36 + floatBob, 11, 12, cdBlue.base);
+    pxRect(g, cx - 3, 62 + floatBob, 7, 7, silverPal.hi);
+
+    // Capacete prateado em formato de coração e olhos verdes
+    drawPolygon(g, [[cx - 9, 25 + floatBob], [cx - 7, 10 + floatBob], [cx, 15 + floatBob], [cx + 7, 10 + floatBob], [cx + 9, 25 + floatBob]], silverPal.base);
+    pxRect(g, cx - 7, 18 + floatBob, 15, 13, cdPink.hi);
+    pxRect(g, cx - 1, 21 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 22 + floatBob, 3, 2, '#10b981');
+    pxRect(g, cx + 5, 22 + floatBob, 3, 2, '#10b981');
+
+    // Braços e punhos DORARARA
+    drawShadedLimb(g, cx - 16, 35 + floatBob, cx - 23, 55 + floatBob, 6.5, 5.5, cdPink);
+    const armX = attacking ? cx + 44 : cx + 29;
+    drawShadedLimb(g, cx + 15, 36 + floatBob, armX, 42 + floatBob, 7, 6, cdPink);
+    pxRect(g, armX - 2, 37 + floatBob, 11, 11, silverPal.hi);
+    if (attacking) {
+      const pOff = (fIdx % 2) * 8;
+      pxRect(g, cx + 28 + pOff, 24 + floatBob, 22, 10, cdPink.hi);
+      pxRect(g, cx + 30 - pOff, 56 + floatBob, 22, 10, cdBlue.hi);
+    }
+
+  } else if (charId === 'naruto') {
+    // ========================================================================
+    // KURAMA (MODO CHAKRA) — CPS-3 CORPO INTEIRO (Avatar Raposa Dourada 9 Caudas)
+    // ========================================================================
+    const kuramaPal = { deep: '#9a3412', dark: '#ea580c', base: '#f97316', hi: '#fef08a' };
+
+    // 9 Caudas de Chakra ondulando atrás do avatar!
+    for (let t = -4; t <= 4; t++) {
+      const angle = t * 0.24 + Math.sin(fIdx * 0.8 + t) * 0.14;
+      const tx = cx - 18 - Math.cos(angle) * 34;
+      const ty = 58 + floatBob + Math.sin(angle) * 38;
+      drawShadedLimb(g, cx - 10, 62 + floatBob, tx, ty, 5.5, 2, kuramaPal);
+    }
+
+    // Pernas e tronco etéreo de Chakra Kurama com marcas negras de selo
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 14, 122 + floatBob, 8, 5, kuramaPal);
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 14, 122 + floatBob, 8, 5, kuramaPal);
+    drawPolygon(g, [[cx - 17, 34 + floatBob], [cx + 17, 34 + floatBob], [cx + 11, 68 + floatBob], [cx - 11, 68 + floatBob]], kuramaPal.base);
+    pxRect(g, cx - 12, 38 + floatBob, 10, 10, kuramaPal.hi);
+    pxRect(g, cx + 2, 38 + floatBob, 10, 10, kuramaPal.hi);
+    // Magatamas (selos do Rikudou) no colar
+    pxRect(g, cx - 6, 33 + floatBob, 3, 3, '#000000');
+    pxRect(g, cx, 34 + floatBob, 3, 3, '#000000');
+    pxRect(g, cx + 6, 33 + floatBob, 3, 3, '#000000');
+
+    // Cabeça de Raposa Kurama com orelhas pontudas flamejantes e olhos vermelhos
+    drawPolygon(g, [[cx - 11, 20 + floatBob], [cx - 14, 3 + floatBob], [cx - 3, 15 + floatBob]], kuramaPal.hi);
+    drawPolygon(g, [[cx + 3, 15 + floatBob], [cx + 14, 3 + floatBob], [cx + 11, 20 + floatBob]], kuramaPal.hi);
+    pxRect(g, cx - 9, 15 + floatBob, 19, 17, kuramaPal.base);
+    pxRect(g, cx - 2, 20 + floatBob, 9, 3, '#000000');
+    pxRect(g, cx - 1, 21 + floatBob, 3, 2, '#ef4444');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#ef4444');
+
+    // Garras de chakra e esfera Rasengan gigante
+    drawShadedLimb(g, cx - 16, 36 + floatBob, cx - 23, 54 + floatBob, 6.5, 5, kuramaPal);
+    const armX = attacking ? cx + 44 : cx + 28;
+    drawShadedLimb(g, cx + 15, 36 + floatBob, armX, 42 + floatBob, 7, 5.5, kuramaPal);
+    if (attacking) {
+      pxRect(g, armX + 8, 30 + floatBob, 22, 22, '#38bdf8');
+      pxRect(g, armX + 13, 35 + floatBob, 12, 12, '#ffffff');
+    }
+
+  } else if (charId === 'goku') {
+    // ========================================================================
+    // AURA SUPER SAIYAJIN — CPS-3 CORPO INTEIRO (Espírito Guerreiro Ki Dourado)
+    // ========================================================================
+    const kiPal = { deep: '#a16207', dark: '#eab308', base: '#fde047', hi: '#ffffff' };
+
+    // Chamas de Ki dourado subindo ao redor do espírito
+    for (let fl = -22; fl <= 22; fl += 11) {
+      const hFlame = 16 + ((fIdx + Math.abs(fl)) % 3) * 8;
+      drawPolygon(g, [[cx + fl - 5, 124 + floatBob], [cx + fl, 124 - hFlame + floatBob], [cx + fl + 5, 124 + floatBob]], kiPal.base);
+    }
+
+    // Silhueta muscular radiante Super Saiyajin
+    drawShadedLimb(g, cx - 7, 68 + floatBob, cx - 14, 122 + floatBob, 8, 5.5, kiPal);
+    drawShadedLimb(g, cx + 6, 68 + floatBob, cx + 14, 122 + floatBob, 8.5, 6, kiPal);
+    drawPolygon(g, [[cx - 18, 33 + floatBob], [cx + 18, 33 + floatBob], [cx + 11, 68 + floatBob], [cx - 11, 68 + floatBob]], kiPal.base);
+    pxRect(g, cx - 13, 36 + floatBob, 11, 12, kiPal.hi);
+    pxRect(g, cx + 2, 36 + floatBob, 11, 12, kiPal.hi);
+
+    // Cabeça SSJ flamejante com olhos esmeralda
+    drawPolygon(g, [
+      [cx - 12, 20 + floatBob],
+      [cx - 15, 6 + floatBob],
+      [cx - 5, 12 + floatBob],
+      [cx, 2 + floatBob],
+      [cx + 6, 12 + floatBob],
+      [cx + 15, 6 + floatBob],
+      [cx + 12, 20 + floatBob]
+    ], kiPal.hi);
+    pxRect(g, cx - 8, 16 + floatBob, 16, 15, kiPal.base);
+    pxRect(g, cx - 1, 20 + floatBob, 8, 3, '#000000');
+    pxRect(g, cx, 21 + floatBob, 3, 2, '#10b981');
+    pxRect(g, cx + 5, 21 + floatBob, 3, 2, '#10b981');
+
+    // Braços e esfera azul-ciano de Kamehameha
+    drawShadedLimb(g, cx - 16, 35 + floatBob, cx - 23, 54 + floatBob, 6.5, 5.5, kiPal);
+    const armX = attacking ? cx + 45 : cx + 29;
+    drawShadedLimb(g, cx + 15, 36 + floatBob, armX, 43 + floatBob, 7, 6, kiPal);
+    if (attacking) {
+      pxRect(g, armX + 8, 30 + floatBob, 24, 24, '#0284c7');
+      pxRect(g, armX + 12, 34 + floatBob, 16, 16, '#7dd3fc');
+      pxRect(g, armX + 15, 37 + floatBob, 10, 10, '#ffffff');
+    }
+  }
+
+  applyCPS3Outline(g, W_SPR, H_SPR);
+
+  spriteCache[key] = c;
+  return c;
+}
+
+// ============================================================================
+// 5. CENÁRIO EXCLUSIVO: SENAI PLÍNIO GILBERTO KROEF (SÃO LEOPOLDO - RS)
+// ============================================================================
+let stageBgCache = null;
+
+function buildSenaiStage() {
+  if (stageBgCache) return stageBgCache;
+  const { c, g } = createPixelCanvas(W, H);
+
+  // 1. Céu dinâmico ao entardecer gaúcho (gradiente em faixas pixeladas)
+  const skyBands = [
+    '#1e1b4b', '#2e1065', '#4c1d95', '#6d28d9',
+    '#9d174d', '#be185d', '#e11d48', '#f97316', '#fbbf24'
+  ];
+  const bandH = Math.ceil(330 / skyBands.length);
+  skyBands.forEach((col, i) => {
+    pxRect(g, 0, i * bandH, W, bandH + 1, col);
+    // Dithering pixelado entre faixas do céu
+    if (i < skyBands.length - 1) {
+      for (let x = 0; x < W; x += 4) {
+        pxRect(g, x, (i + 1) * bandH - 2, 2, 2, skyBands[i + 1]);
+      }
+    }
+  });
+
+  // Sol poente estilizado JoJo
+  pxRect(g, 730, 75, 76, 76, '#fef08a');
+  pxRect(g, 738, 83, 60, 60, '#fde047');
+
+  // Nuvens em Pixel Art
+  const drawCloud = (cx, cy, cw) => {
+    pxRect(g, cx, cy, cw, 12, '#fda4af');
+    pxRect(g, cx + 10, cy - 8, cw - 20, 10, '#fecdd3');
+    pxRect(g, cx + 4, cy + 10, cw - 8, 4, '#be185d');
+  };
+  drawCloud(90, 65, 110);
+  drawCloud(410, 48, 140);
+  drawCloud(810, 110, 95);
+
+  // 2. Silhueta distante do Vale do Sinos / Morro do Paula (São Leopoldo)
+  pxRect(g, 0, 260, W, 90, '#1e1b4b');
+  for (let x = 0; x < W; x += 16) {
+    const hillH = Math.sin(x * 0.012) * 18 + Math.cos(x * 0.03) * 8;
+    pxRect(g, x, 245 + hillH, 18, 30, '#1e1b4b');
+  }
+
+  // 3. Prédio Principal do SENAI Plínio Gilberto Kroef (São Leopoldo - RS)
+  // Bloco Administrativo e Laboratórios (Azul Marinho, Azul Royal, Cinza Metálico e Branco)
+  pxRect(g, 90, 145, 780, 235, '#cbd5e1'); // estrutura cinza claro
+  pxRect(g, 90, 145, 780, 14, '#0f172a');  // platibanda superior escura
+  pxRect(g, 90, 159, 780, 18, '#1d4ed8');  // faixa azul-royal característica SENAI
+
+  // Torre Central / Fachada Principal SENAI
+  pxRect(g, 310, 115, 340, 265, '#1e3a8a'); // torre azul-marinho SENAI
+  pxRect(g, 310, 115, 340, 12, '#38bdf8');  // friso azul claro
+  pxRect(g, 322, 132, 316, 62, '#0f172a');  // painel do letreiro oficial
+  pxRect(g, 326, 136, 308, 54, '#172554');  // fundo interno painel
+
+  // Letreiro em Pixel Art: "SENAI" + "PLÍNIO GILBERTO KROEF - SÃO LEOPOLDO"
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 26px "Press Start 2P", monospace';
+  g.textAlign = 'center';
+  g.fillText('SENAI', 480, 168);
+
+  g.fillStyle = '#38bdf8';
+  g.font = 'bold 9px "Press Start 2P", monospace';
+  g.fillText('PLÍNIO GILBERTO KROEF', 480, 182);
+
+  g.fillStyle = '#facc15';
+  g.font = 'bold 8px monospace';
+  g.fillText('SÃO LEOPOLDO - RS', 480, 192);
+
+  // Pele de vidro espelhada na torre central
+  pxRect(g, 336, 204, 288, 116, '#0284c7');
+  for (let wy = 204; wy < 320; wy += 24) {
+    pxRect(g, 336, wy, 288, 3, '#0f172a');
+  }
+  for (let wx = 336; wx <= 624; wx += 36) {
+    pxRect(g, wx, 204, 3, 116, '#0f172a');
+    // Reflexo diagonal nas janelas
+    pxRect(g, wx + 6, 210, 8, 16, '#7dd3fc');
+  }
+
+  // Entrada Principal / Portaria com catracas e pilares metálicos
+  pxRect(g, 390, 320, 180, 60, '#334155');
+  pxRect(g, 405, 330, 150, 50, '#0f172a');
+  pxRect(g, 415, 335, 60, 45, '#38bdf8');
+  pxRect(g, 485, 335, 60, 45, '#38bdf8');
+  // Pilares frontais
+  pxRect(g, 382, 316, 12, 64, '#94a3b8');
+  pxRect(g, 566, 316, 12, 64, '#94a3b8');
+
+  // Alas Laterais: Oficinas Técnicas (Mecânica, Automação, TI, Polímeros)
+  const drawWing = (startX, width, label) => {
+    pxRect(g, startX, 185, width, 195, '#e2e8f0');
+    pxRect(g, startX, 185, width, 10, '#1e3a8a');
+    // Janelas horizontais das salas de aula
+    for (let row = 0; row < 2; row++) {
+      const jy = 208 + row * 48;
+      pxRect(g, startX + 14, jy, width - 28, 28, '#0369a1');
+      for (let gx = startX + 14; gx < startX + width - 14; gx += 26) {
+        pxRect(g, gx, jy, 3, 28, '#1e293b');
+        pxRect(g, gx + 5, jy + 4, 6, 10, '#bae6fd');
+      }
+    }
+    // Portão rolante das oficinas técnicas no térreo
+    pxRect(g, startX + 18, 308, width - 36, 72, '#475569');
+    for (let ry = 312; ry < 378; ry += 6) {
+      pxRect(g, startX + 20, ry, width - 40, 2, '#64748b');
+    }
+    // Placa da oficina
+    pxRect(g, startX + 28, 292, width - 56, 13, '#1e3a8a');
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 8px monospace';
+    g.textAlign = 'center';
+    g.fillText(label, startX + width / 2, 301);
+  };
+
+  drawWing(102, 196, 'OFICINA MECÂNICA & CNC');
+  drawWing(662, 196, 'AUTOMAÇÃO & ROBÓTICA');
+
+  // 4. Vegetação típica do pátio (Jerivás / Palmeiras e arbustos aparados)
+  const drawPalm = (px, py) => {
+    pxRect(g, px, py, 8, 95, '#78350f');
+    for (let ty = py; ty < py + 95; ty += 8) {
+      pxRect(g, px + 1, ty, 6, 3, '#92400e');
+    }
+    // Folhas verdes em pixel art
+    pxRect(g, px - 24, py - 8, 56, 8, '#15803d');
+    pxRect(g, px - 18, py - 16, 44, 8, '#16a34a');
+    pxRect(g, px - 28, py, 22, 6, '#14532d');
+    pxRect(g, px + 14, py, 22, 6, '#14532d');
+  };
+  drawPalm(56, 285);
+  drawPalm(896, 285);
+
+  // Mureta e grade do pátio interno
+  pxRect(g, 0, 376, W, 14, '#64748b');
+  pxRect(g, 0, 376, W, 3, '#cbd5e1');
+
+  // 5. Pátio Pavimentado / Arena de Luta (Piso Intertravado estilo Paver)
+  pxRect(g, 0, 390, W, H - 390, '#334155');
+  pxRect(g, 0, 390, W, 6, '#1e293b');
+  // Linhas de perspectiva dos blocos de paver
+  for (let py = 402; py < H; py += 16) {
+    pxRect(g, 0, py, W, 2, '#1e293b');
+    const offset = ((py / 16) % 2) * 24;
+    for (let px = offset; px < W; px += 48) {
+      pxRect(g, px, py, 2, 16, '#1e293b');
+    }
+  }
+
+  // Faixa amarela de segurança industrial no chão do pátio
+  pxRect(g, 0, GROUND_Y + 4, W, 8, '#eab308');
+  for (let sx = 0; sx < W; sx += 24) {
+    pxRect(g, sx, GROUND_Y + 4, 12, 8, '#0f172a');
+  }
+
+  stageBgCache = c;
+  return c;
+}
+
+// ============================================================================
+// 6. SISTEMA DE PARTÍCULAS, PROJÉTEIS E ONOMATOPEIAS JOJO
+// ============================================================================
+let particles = [];
+let projectiles = [];
+let onomatopoeias = [];
+let afterimages = [];
+
+const JOJO_WORDS = ['ゴゴゴゴ', 'ドドドド', 'バァーン!', 'オラオラ!', '無駄無駄!', 'メメタァ!', 'ズキュウゥン!'];
+
+function spawnOnomatopoeia(x, y, text, color = '#facc15') {
+  onomatopoeias.push({
+    x,
+    y,
+    text,
+    color,
+    vx: (Math.random() - 0.5) * 1.4,
+    vy: -1.3 - Math.random() * 0.8,
+    life: 48,
+    maxLife: 48,
+    scale: 1 + Math.random() * 0.35
+  });
+}
+
+function spawnParticles(x, y, color, count = 14, speed = 6) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const spd = (0.3 + Math.random() * 0.7) * speed;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd - 1.5,
+      size: 3 + Math.floor(Math.random() * 5),
+      color,
+      life: 20 + Math.floor(Math.random() * 18),
+      maxLife: 38
+    });
+  }
+}
+
+// ============================================================================
+// 7. CLASSE LUTADOR (FIGHTER) COM GOLPES ÚNICOS E STANDS
+// ============================================================================
+class Fighter {
+  constructor(charData, slot, x, facing) {
+    this.data = charData;
+    this.slot = slot; // 0 = P1, 1 = P2/CPU
+    this.x = x;
+    this.y = GROUND_Y;
+    this.vx = 0;
+    this.vy = 0;
+    this.facing = facing; // 1 = direita, -1 = esquerda
+    this.hp = charData.hpMax;
+    this.hpMax = charData.hpMax;
+    this.standMeter = 35; // 0 a 100
+    this.pose = 'idle';
+    this.animTimer = 0;
+    this.animFrame = 0;
+    this.stateTimer = 0;
+    this.hitstun = 0;
+    this.blockstun = 0;
+    this.isBlocking = false;
+    this.activeHitbox = null;
+    this.hasHitCurrentMove = false;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.standVisibleTimer = 0;
+    this.calamityAuraTimer = 0; // Wonder of U Ult
+    this.intangibleTimer = 0;   // Diavolo Time Erase
+    this.infiniteSpinTimer = 0; // Johnny Tusk Act 4 (Imune ao Time Stop!)
+    this.nailAmmo = 5;          // Johnny munição de unhas
+    this.nailReloadTimer = 0;
+    this.roundsWon = 0;
+  }
+
+  resetForRound(x, facing) {
+    this.x = x;
+    this.y = GROUND_Y;
+    this.vx = 0;
+    this.vy = 0;
+    this.facing = facing;
+    this.hp = this.hpMax;
+    this.pose = 'idle';
+    this.stateTimer = 0;
+    this.hitstun = 0;
+    this.blockstun = 0;
+    this.isBlocking = false;
+    this.activeHitbox = null;
+    this.comboCount = 0;
+    this.standVisibleTimer = 0;
+    this.calamityAuraTimer = 0;
+    this.intangibleTimer = 0;
+    this.infiniteSpinTimer = 0;
+    this.nailAmmo = 5;
+  }
+
+  gainMeter(amount) {
+    // Carregamento balanceado: exige trocação real para atingir 100%
+    this.standMeter = Math.min(100, this.standMeter + amount);
+  }
+
+  performAttack(type, opponent) {
+    if (this.hitstun > 0 || this.blockstun > 0 || this.stateTimer > 0) return;
+
+    this.hasHitCurrentMove = false;
+    this.isBlocking = false;
+
+    if (type === 'light') {
+      this.pose = 'light';
+      this.stateTimer = 15;
+      this.standVisibleTimer = 18;
+      this.vx = this.facing * 2.5;
+      this.activeHitbox = {
+        offsetX: 34, offsetY: -88, w: 54, h: 42,
+        damage: 52, knockbackX: 5.5, knockbackY: -2,
+        meterGain: 3.5, hitstop: 4, heavy: false,
+        word: this.data.id === 'jotaro' ? 'ORA!' : (this.data.id === 'johnny' ? 'SPIN!' : 'ドゴォ!')
+      };
+      if (this.data.id === 'johnny') {
+        this.shootNail(opponent, 11, 45);
+      }
+
+    } else if (type === 'heavy') {
+      this.pose = 'heavy';
+      this.stateTimer = 26;
+      this.standVisibleTimer = 32;
+      this.vx = this.facing * 5.2;
+
+      if (this.data.id === 'jotaro') {
+        // Barragem ORA ORA
+        this.activeHitbox = {
+          offsetX: 36, offsetY: -96, w: 72, h: 56,
+          damage: 96, knockbackX: 9.5, knockbackY: -4.5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'ORA ORA ORA!'
+        };
+      } else if (this.data.id === 'kira') {
+        // Bomba de Contato
+        this.activeHitbox = {
+          offsetX: 34, offsetY: -92, w: 64, h: 52,
+          damage: 105, knockbackX: 11, knockbackY: -6,
+          meterGain: 6, hitstop: 8, heavy: true, explode: true,
+          word: 'BOMB! ドカァン!'
+        };
+      } else if (this.data.id === 'wonder') {
+        // Onda de Calamidade
+        this.activeHitbox = {
+          offsetX: 36, offsetY: -96, w: 80, h: 54,
+          damage: 95, knockbackX: 10, knockbackY: -5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'CALAMITY!'
+        };
+      } else if (this.data.id === 'johnny') {
+        // Golden Spin Dash
+        this.vx = this.facing * 9.5;
+        this.activeHitbox = {
+          offsetX: 30, offsetY: -88, w: 68, h: 52,
+          damage: 94, knockbackX: 9, knockbackY: -5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'GOLDEN SPIN!'
+        };
+      } else if (this.data.id === 'diavolo') {
+        // Corte de King Crimson
+        this.activeHitbox = {
+          offsetX: 34, offsetY: -98, w: 74, h: 62,
+          damage: 112, knockbackX: 11.5, knockbackY: -4,
+          meterGain: 6, hitstop: 8, heavy: true,
+          word: 'KING CRIMSON!'
+        };
+      } else if (this.data.id === 'dio') {
+        // Barragem MUDA MUDA
+        this.activeHitbox = {
+          offsetX: 36, offsetY: -96, w: 74, h: 56,
+          damage: 98, knockbackX: 9.8, knockbackY: -4.5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'MUDA MUDA MUDA!'
+        };
+      } else if (this.data.id === 'giorno') {
+        // Barragem MUDA Dourada
+        this.activeHitbox = {
+          offsetX: 36, offsetY: -94, w: 72, h: 54,
+          damage: 95, knockbackX: 9.2, knockbackY: -4.5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'MUDA! GOLD EXPERIENCE!'
+        };
+      } else if (this.data.id === 'josuke') {
+        // Barragem DORARARARA
+        this.activeHitbox = {
+          offsetX: 36, offsetY: -96, w: 74, h: 56,
+          damage: 100, knockbackX: 10.0, knockbackY: -4.5,
+          meterGain: 6, hitstop: 7, heavy: true,
+          word: 'DORARARARA!'
+        };
+      } else if (this.data.id === 'naruto') {
+        // Rasengan!
+        sfx.playSpin();
+        this.vx = this.facing * 8.5;
+        this.activeHitbox = {
+          offsetX: 32, offsetY: -92, w: 70, h: 54,
+          damage: 102, knockbackX: 10.5, knockbackY: -5.5,
+          meterGain: 6, hitstop: 8, heavy: true,
+          word: 'RASENGAN!!'
+        };
+        spawnParticles(this.x + this.facing * 45, this.y - 70, '#38bdf8', 20, 7);
+      } else if (this.data.id === 'goku') {
+        // Punho do Dragão Dourado
+        sfx.playSpin();
+        this.vx = this.facing * 9.0;
+        this.activeHitbox = {
+          offsetX: 34, offsetY: -94, w: 74, h: 56,
+          damage: 104, knockbackX: 11.0, knockbackY: -5.5,
+          meterGain: 6, hitstop: 8, heavy: true,
+          word: 'DRAGON FIST!!'
+        };
+        spawnParticles(this.x + this.facing * 48, this.y - 72, '#fde047', 20, 7);
+      }
+
+    } else if (type === 'special') {
+      this.pose = 'special';
+      this.stateTimer = 28;
+      this.standVisibleTimer = 36;
+
+      if (this.data.id === 'jotaro') {
+        // Star Finger (alcance muito longo)
+        sfx.playSpin();
+        this.activeHitbox = {
+          offsetX: 38, offsetY: -86, w: 145, h: 28,
+          damage: 85, knockbackX: 8, knockbackY: -3,
+          meterGain: 5, hitstop: 6, heavy: true,
+          word: 'STAR FINGER!'
+        };
+        spawnParticles(this.x + this.facing * 75, this.y - 75, '#a855f7', 16, 5);
+
+      } else if (this.data.id === 'kira') {
+        // Sheer Heart Attack (carrinho-bomba teleguiado no chão)
+        sfx.playSelect();
+        projectiles.push({
+          type: 'sha',
+          owner: this,
+          x: this.x + this.facing * 42,
+          y: GROUND_Y - 18,
+          vx: this.facing * 4.4,
+          vy: 0,
+          w: 28,
+          h: 18,
+          damage: 92,
+          life: 160,
+          color: '#38bdf8'
+        });
+        spawnOnomatopoeia(this.x, this.y - 110, 'コッチヲ見ロ!', '#f472b6');
+
+      } else if (this.data.id === 'wonder') {
+        // Chuva de Calamidade (objetos caem sobre o oponente)
+        sfx.playCalamity();
+        const targetX = opponent.x;
+        for (let i = -1; i <= 1; i++) {
+          projectiles.push({
+            type: 'calamity_drop',
+            owner: this,
+            x: targetX + i * 38,
+            y: 40 - Math.abs(i) * 35,
+            vx: 0,
+            vy: 8.5,
+            w: 24,
+            h: 24,
+            damage: 42,
+            life: 90,
+            color: '#f59e0b'
+          });
+        }
+        spawnOnomatopoeia(targetX, 130, '災厄 (CALAMITY)', '#ef4444');
+
+      } else if (this.data.id === 'johnny') {
+        // Rajada Espiral de 3 Unhas
+        this.shootNail(opponent, 12.5, 36, -1.2);
+        this.shootNail(opponent, 13.0, 36, 0);
+        this.shootNail(opponent, 12.5, 36, 1.2);
+        spawnOnomatopoeia(this.x, this.y - 115, 'チュミミ〜ン!', '#38bdf8');
+
+      } else if (this.data.id === 'diavolo') {
+        // Epitaph Teleporte para as costas do oponente!
+        sfx.playTimeErase();
+        afterimages.push({ x: this.x, y: this.y, charId: this.data.id, facing: this.facing, alpha: 0.85 });
+        const behindX = Math.max(STAGE_LEFT + 20, Math.min(STAGE_RIGHT - 20, opponent.x - opponent.facing * 68));
+        this.x = behindX;
+        this.facing = opponent.x >= this.x ? 1 : -1;
+        this.activeHitbox = {
+          offsetX: 28, offsetY: -92, w: 66, h: 54,
+          damage: 88, knockbackX: 8.5, knockbackY: -4,
+          meterGain: 5, hitstop: 7, heavy: true,
+          word: 'EPITAPH!'
+        };
+        spawnParticles(this.x, this.y - 65, '#e11d48', 18, 7);
+
+      } else if (this.data.id === 'dio') {
+        // Arremesso de 3 Facas
+        sfx.playSpin();
+        for (let k = -1; k <= 1; k++) {
+          projectiles.push({
+            type: 'knife',
+            owner: this,
+            x: this.x + this.facing * 44,
+            y: this.y - 80 + k * 14,
+            vx: this.facing * 12.5,
+            vy: k * 0.6,
+            w: 24,
+            h: 8,
+            damage: 34,
+            life: 85,
+            color: '#cbd5e1'
+          });
+        }
+        spawnOnomatopoeia(this.x, this.y - 115, 'WRYYYY! FACAS!', '#facc15');
+
+      } else if (this.data.id === 'giorno') {
+        // Escorpião de Vida (Projétil rápido)
+        sfx.playSpin();
+        projectiles.push({
+          type: 'scorpion',
+          owner: this,
+          x: this.x + this.facing * 44,
+          y: this.y - 72,
+          vx: this.facing * 10.5,
+          vy: 0,
+          w: 26,
+          h: 16,
+          damage: 82,
+          life: 95,
+          color: '#fde047'
+        });
+        spawnOnomatopoeia(this.x, this.y - 115, 'GOLD EXPERIENCE!', '#fde047');
+
+      } else if (this.data.id === 'josuke') {
+        // Estilhaço Restaurador (Projétil teleguiado leve)
+        sfx.playSpin();
+        projectiles.push({
+          type: 'shatter',
+          owner: this,
+          x: this.x + this.facing * 44,
+          y: this.y - 76,
+          vx: this.facing * 11.5,
+          vy: 0,
+          w: 24,
+          h: 16,
+          damage: 84,
+          life: 90,
+          color: '#38bdf8'
+        });
+        spawnOnomatopoeia(this.x, this.y - 115, 'DORARA!!', '#f472b6');
+
+      } else if (this.data.id === 'naruto') {
+        // Shuriken das Sombras (3 projéteis)
+        sfx.playSpin();
+        for (let s = -1; s <= 1; s++) {
+          projectiles.push({
+            type: 'shuriken',
+            owner: this,
+            x: this.x + this.facing * 44,
+            y: this.y - 78,
+            vx: this.facing * 12.0,
+            vy: s * 1.4,
+            w: 20,
+            h: 20,
+            damage: 34,
+            life: 85,
+            color: '#f97316'
+          });
+        }
+        spawnOnomatopoeia(this.x, this.y - 115, 'KAGE BUNSHIN!', '#f97316');
+
+      } else if (this.data.id === 'goku') {
+        // Rajada de Ki (3 Esferas douradas)
+        sfx.playSpin();
+        for (let b = -1; b <= 1; b++) {
+          projectiles.push({
+            type: 'ki_blast',
+            owner: this,
+            x: this.x + this.facing * 46,
+            y: this.y - 78 + b * 10,
+            vx: this.facing * 12.8,
+            vy: b * 0.9,
+            w: 22,
+            h: 16,
+            damage: 35,
+            life: 85,
+            color: '#fde047'
+          });
+        }
+        spawnOnomatopoeia(this.x, this.y - 115, 'KI BLAST!', '#fde047');
+      }
+
+    } else if (type === 'ult') {
+      if (this.standMeter < 100) return;
+
+      // TRAVA CONTRA SOBREPOSIÇÃO DE ESPECIAIS / MANIPULAÇÃO TEMPORAL GLOBAL
+      if (!canActivateUltimate(this)) {
+        sfx.playBlockedError();
+        spawnOnomatopoeia(this.x, this.y - 135, 'TEMPO BLOQUEADO!', '#ef4444');
+        return;
+      }
+
+      this.standMeter = 0;
+      this.pose = 'ult';
+      this.stateTimer = 38;
+      this.standVisibleTimer = 60;
+      triggerUltimate(this, opponent);
+    }
+  }
+
+  shootNail(opponent, speed, damage, vy = 0) {
+    if (this.nailAmmo <= 0) return;
+    this.nailAmmo--;
+    sfx.playSpin();
+    projectiles.push({
+      type: 'nail',
+      owner: this,
+      x: this.x + this.facing * 44,
+      y: this.y - 78,
+      vx: this.facing * speed,
+      vy,
+      w: 22,
+      h: 10,
+      damage,
+      life: 85,
+      color: '#38bdf8'
+    });
+  }
+
+  update(opponent, input) {
+    // Recarga de unhas do Johnny
+    if (this.data.id === 'johnny' && this.nailAmmo < 5) {
+      this.nailReloadTimer++;
+      if (this.nailReloadTimer >= 42) {
+        this.nailAmmo++;
+        this.nailReloadTimer = 0;
+      }
+    }
+
+    if (this.comboTimer > 0) {
+      this.comboTimer--;
+      if (this.comboTimer === 0) this.comboCount = 0;
+    }
+
+    if (this.standVisibleTimer > 0) this.standVisibleTimer--;
+    if (this.calamityAuraTimer > 0) this.calamityAuraTimer--;
+    if (this.intangibleTimer > 0) this.intangibleTimer--;
+    if (this.infiniteSpinTimer > 0) {
+      this.infiniteSpinTimer--;
+      this.standVisibleTimer = Math.max(this.standVisibleTimer, 2);
+      if (this.infiniteSpinTimer % 4 === 0) {
+        spawnParticles(this.x + (Math.random() - 0.5) * 44, this.y - Math.random() * 110, '#facc15', 1, 2);
+      }
+    }
+
+    // Se o tempo estiver parado pelo oponente:
+    // EXCEÇÃO FIEL AO MANGÁ: Johnny com Rotação Infinita (Tusk Act 4) se move livremente!
+    if (timeStopOwner && timeStopOwner !== this) {
+      if (this.data.id === 'johnny' && this.infiniteSpinTimer > 0) {
+        if (timeStopTimer % 75 === 0) {
+          spawnOnomatopoeia(this.x, this.y - 140, 'ROTAÇÃO INFINITA: MOVE-SE NO TEMPO PARADO!', '#facc15');
+        }
+      } else {
+        return;
+      }
+    }
+
+    // Hitstun / Blockstun
+    if (this.hitstun > 0) {
+      this.hitstun--;
+      this.pose = 'hurt';
+      this.x += this.vx;
+      this.vx *= 0.85;
+      this.applyGravity();
+      this.clampArena();
+      return;
+    }
+
+    if (this.blockstun > 0) {
+      this.blockstun--;
+      this.pose = 'block';
+      this.x += this.vx;
+      this.vx *= 0.8;
+      this.applyGravity();
+      this.clampArena();
+      return;
+    }
+
+    // Durante animação de golpe
+    if (this.stateTimer > 0) {
+      this.stateTimer--;
+      this.x += this.vx;
+      this.vx *= 0.82;
+      this.applyGravity();
+      this.clampArena();
+      if (this.stateTimer === 0) {
+        this.activeHitbox = null;
+        this.pose = 'idle';
+      }
+      return;
+    }
+
+    // Virar automaticamente para o oponente no chão
+    if (this.y >= GROUND_Y) {
+      this.facing = opponent.x >= this.x ? 1 : -1;
+    }
+
+    // Defesa (Segurar para trás ou agachar)
+    const holdingBack = (this.facing === 1 && input.left) || (this.facing === -1 && input.right);
+    this.isBlocking = (input.down || (holdingBack && opponent.stateTimer > 0)) && this.y >= GROUND_Y;
+
+    if (this.isBlocking) {
+      this.pose = 'block';
+      this.vx = 0;
+    } else {
+      // Movimento horizontal
+      if (input.left) {
+        this.vx = -this.data.speed;
+        if (this.y >= GROUND_Y) this.pose = 'walk';
+      } else if (input.right) {
+        this.vx = this.data.speed;
+        if (this.y >= GROUND_Y) this.pose = 'walk';
+      } else {
+        this.vx = 0;
+        if (this.y >= GROUND_Y) this.pose = 'idle';
+      }
+
+      // Pulo
+      if (input.up && this.y >= GROUND_Y) {
+        this.vy = this.data.jumpForce;
+        this.pose = 'jump';
+        sfx.playTone(210, 'triangle', 0.12, 0.1, 340);
+      }
+    }
+
+    // Ações de ataque
+    if (input.ult && this.standMeter >= 100) {
+      this.performAttack('ult', opponent);
+    } else if (input.special) {
+      this.performAttack('special', opponent);
+    } else if (input.heavy) {
+      this.performAttack('heavy', opponent);
+    } else if (input.light) {
+      this.performAttack('light', opponent);
+    }
+
+    this.x += this.vx;
+    this.applyGravity();
+    this.clampArena();
+
+    // Poses aéreas distintas para subida (jump) e queda (fall)
+    if (this.y < GROUND_Y) {
+      this.pose = this.vy < 0 ? 'jump' : 'fall';
+    }
+
+    // Avança frame de animação (ciclo CPS-3 suave de 8 frames)
+    this.animTimer++;
+    const frameStep = (this.pose === 'walk' || this.pose === 'heavy' || this.pose === 'light') ? 4 : 6;
+    if (this.animTimer >= frameStep) {
+      this.animTimer = 0;
+      this.animFrame = (this.animFrame + 1) % 8;
+    }
+  }
+
+  applyGravity() {
+    if (this.y < GROUND_Y || this.vy < 0) {
+      this.vy += 0.68;
+      this.y += this.vy;
+      if (this.y >= GROUND_Y) {
+        this.y = GROUND_Y;
+        this.vy = 0;
+      }
+    }
+  }
+
+  clampArena() {
+    this.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, this.x));
+  }
+
+  getHurtbox() {
+    const h = this.isBlocking ? 92 : 114;
+    return {
+      x: this.x - 24,
+      y: this.y - h,
+      w: 48,
+      h
+    };
+  }
+
+  getWorldHitbox() {
+    if (!this.activeHitbox) return null;
+    const hb = this.activeHitbox;
+    const x = this.facing === 1 ? this.x + hb.offsetX - 20 : this.x - hb.offsetX - hb.w + 20;
+    return {
+      x,
+      y: this.y + hb.offsetY,
+      w: hb.w,
+      h: hb.h
+    };
+  }
+}
+
+// ============================================================================
+// 8. MECÂNICAS ESPECIAIS DE ULTIMATE (TIME STOP, BITES THE DUST, ETC.)
+// ============================================================================
+let timeStopOwner = null;
+let timeStopTimer = 0;
+let storedTimeStopDamage = 0;
+let timeEraseBgTimer = 0;
+let activeGlobalUltOwner = null;
+let activeGlobalUltTimer = 0;
+let flashEffect = { alpha: 0, color: '#ffffff' };
+let hitstopTimer = 0;
+let shakeTimer = 0;
+let shakeIntensity = 0;
+
+function canActivateUltimate(attacker) {
+  // Impede qualquer Ultimate enquanto THE WORLD (Tempo Parado) ou KING CRIMSON (Tempo Apagado) estiver ativo
+  if (timeStopTimer > 0 || timeStopOwner !== null) return false;
+  if (timeEraseBgTimer > 0) return false;
+  // Impede ativação simultânea / sobreposição de cinemáticas de Ultimate
+  if (activeGlobalUltTimer > 0) return false;
+  return true;
+}
+
+function triggerShake(duration, intensity) {
+  shakeTimer = Math.max(shakeTimer, duration);
+  shakeIntensity = Math.max(shakeIntensity, intensity);
+}
+
+function triggerUltimate(attacker, defender) {
+  flashEffect = { alpha: 0.85, color: attacker.data.standColor };
+  triggerShake(18, 8);
+  activeGlobalUltOwner = attacker;
+  activeGlobalUltTimer = 48;
+
+  if (attacker.data.id === 'jotaro') {
+    // STAR PLATINUM: THE WORLD!
+    sfx.playTimeStop();
+    timeStopOwner = attacker;
+    timeStopTimer = 240; // 4 segundos a 60fps
+    storedTimeStopDamage = 0;
+    if (defender.data.id === 'johnny' && defender.infiniteSpinTimer > 0) {
+      spawnOnomatopoeia(defender.x, defender.y - 145, 'ROTAÇÃO INFINITA: MOVE-SE NO TEMPO PARADO!', '#facc15');
+    } else {
+      spawnOnomatopoeia(attacker.x, attacker.y - 140, 'ザ・ワールド! TIME STOP!', '#38bdf8');
+    }
+
+  } else if (attacker.data.id === 'kira') {
+    // KILLER QUEEN: BITES THE DUST!
+    sfx.playExplosion();
+    flashEffect = { alpha: 0.95, color: '#f472b6' };
+    timeEraseBgTimer = 55;
+    // Cura 160 HP do Kira e explode o oponente
+    attacker.hp = Math.min(attacker.hpMax, attacker.hp + 160);
+    applyDamage(attacker, defender, 235, 14, -8, 16, true, 'BITES THE DUST!!');
+    spawnParticles(defender.x, defender.y - 60, '#facc15', 45, 11);
+    spawnParticles(defender.x, defender.y - 60, '#f43f5e', 35, 9);
+
+  } else if (attacker.data.id === 'wonder') {
+    // FLUXO DA CALAMIDADE (Ativa aura punitiva + impacto imediato)
+    sfx.playCalamity();
+    attacker.calamityAuraTimer = 360; // 6 segundos de calamidade ativa
+    applyDamage(attacker, defender, 195, 11, -7, 14, true, 'CALAMITY FLOW!!');
+    spawnParticles(defender.x, defender.y - 65, '#ef4444', 35, 9);
+
+  } else if (attacker.data.id === 'johnny') {
+    // TUSK ACT 4: ROTAÇÃO INFINITA! (Duração de 6s envolto em energia dourada + imunidade ao Time Stop)
+    sfx.playSpin();
+    attacker.infiniteSpinTimer = 360; // 6 segundos a 60fps
+    attacker.x = Math.max(STAGE_LEFT + 30, Math.min(STAGE_RIGHT - 30, defender.x - attacker.facing * 75));
+    applyDamage(attacker, defender, 250, 13, -7, 18, true, 'CHUMIMI~IN! INFINITE SPIN!');
+    for (let r = 0; r < 4; r++) {
+      spawnParticles(defender.x, defender.y - 50 - r * 15, '#ec4899', 15, 8);
+      spawnParticles(defender.x, defender.y - 50 - r * 15, '#facc15', 12, 7);
+    }
+
+  } else if (attacker.data.id === 'diavolo') {
+    // KING CRIMSON: APAGAR O TEMPO!
+    sfx.playTimeErase();
+    timeEraseBgTimer = 95;
+    attacker.intangibleTimer = 65;
+    afterimages.push({ x: attacker.x, y: attacker.y, charId: 'diavolo', facing: attacker.facing, alpha: 1 });
+    attacker.x = Math.max(STAGE_LEFT + 25, Math.min(STAGE_RIGHT - 25, defender.x - defender.facing * 62));
+    attacker.facing = defender.x >= attacker.x ? 1 : -1;
+    applyDamage(attacker, defender, 245, 13, -6, 18, true, 'KING CRIMSON! TIME ERASE!');
+    spawnParticles(defender.x, defender.y - 65, '#e11d48', 40, 10);
+
+  } else if (attacker.data.id === 'dio') {
+    // THE WORLD: ZA WARUDO! (Para o tempo por 4s; Johnny com Rotação Infinita ainda se move!)
+    sfx.playTimeStop();
+    timeStopOwner = attacker;
+    timeStopTimer = 240;
+    storedTimeStopDamage = 0;
+    if (defender.data.id === 'johnny' && defender.infiniteSpinTimer > 0) {
+      spawnOnomatopoeia(defender.x, defender.y - 145, 'ROTAÇÃO INFINITA: MOVE-SE NO TEMPO PARADO!', '#facc15');
+    } else {
+      spawnOnomatopoeia(attacker.x, attacker.y - 140, 'ZA WARUDO! TOKI WO TOMARE!', '#facc15');
+    }
+
+  } else if (attacker.data.id === 'giorno') {
+    // GOLD EXPERIENCE REQUIEM: RETURN TO ZERO!
+    sfx.playTimeErase();
+    timeEraseBgTimer = 55;
+    attacker.hp = Math.min(attacker.hpMax, attacker.hp + 130);
+    applyDamage(attacker, defender, 235, 13, -7, 17, true, 'RETURN TO ZERO!!');
+    spawnParticles(defender.x, defender.y - 65, '#fde047', 40, 10);
+    spawnParticles(defender.x, defender.y - 65, '#14b8a6', 25, 8);
+
+  } else if (attacker.data.id === 'josuke') {
+    // CRAZY DIAMOND: RESTAURAÇÃO CAÓTICA!
+    sfx.playExplosion();
+    attacker.hp = Math.min(attacker.hpMax, attacker.hp + 90);
+    attacker.x = Math.max(STAGE_LEFT + 28, Math.min(STAGE_RIGHT - 28, defender.x - attacker.facing * 66));
+    applyDamage(attacker, defender, 235, 14, -7, 17, true, 'DORARARARARA!!');
+    spawnParticles(defender.x, defender.y - 65, '#f472b6', 38, 10);
+    spawnParticles(defender.x, defender.y - 65, '#38bdf8', 25, 8);
+
+  } else if (attacker.data.id === 'naruto') {
+    // NARUTO & KURAMA: RASENSHURIKEN!
+    sfx.playExplosion();
+    flashEffect = { alpha: 0.9, color: '#f97316' };
+    applyDamage(attacker, defender, 245, 15, -8, 18, true, 'FUUTON: RASENSHURIKEN!!');
+    spawnParticles(defender.x, defender.y - 65, '#38bdf8', 42, 11);
+    spawnParticles(defender.x, defender.y - 65, '#f97316', 35, 9);
+
+  } else if (attacker.data.id === 'goku') {
+    // GOKU SSJ: SUPER KAMEHAMEHA!!
+    sfx.playExplosion();
+    flashEffect = { alpha: 0.92, color: '#38bdf8' };
+    applyDamage(attacker, defender, 250, 15, -8, 18, true, 'SUPER KAMEHAMEHA!!');
+    // Feixe visual de partículas atravessando a tela
+    const startX = Math.min(attacker.x, defender.x);
+    const endX = Math.max(attacker.x, defender.x);
+    for (let bx = startX; bx <= endX; bx += 22) {
+      spawnParticles(bx, attacker.y - 75, '#38bdf8', 6, 4);
+      spawnParticles(bx, attacker.y - 75, '#ffffff', 4, 3);
+    }
+  }
+}
+
+function applyDamage(attacker, defender, dmg, kbX, kbY, hitstop, heavy, word, ignoreBlock = false) {
+  if (defender.intangibleTimer > 0) return;
+
+  // Verifica se o defensor está sob o Fluxo da Calamidade (Wonder of U)
+  if (defender.calamityAuraTimer > 0 && attacker.data.id !== 'wonder') {
+    sfx.playCalamity();
+    attacker.hp = Math.max(1, attacker.hp - Math.floor(dmg * 0.75));
+    spawnOnomatopoeia(attacker.x, attacker.y - 125, '災厄反射! CALAMITY!', '#ef4444');
+    spawnParticles(attacker.x, attacker.y - 60, '#ef4444', 22, 8);
+    triggerShake(10, 6);
+  }
+
+  // Se o tempo estiver parado pelo atacante, acumula o dano para estourar no fim!
+  // Porém, se Johnny estiver com Rotação Infinita ativa, ele não está congelado e recebe/troca golpes normalmente!
+  if (timeStopOwner === attacker && !(defender.data.id === 'johnny' && defender.infiniteSpinTimer > 0)) {
+    storedTimeStopDamage += dmg;
+    sfx.playHit(heavy);
+    hitstopTimer = 3;
+    attacker.comboCount++;
+    attacker.comboTimer = 95;
+    spawnParticles(defender.x, defender.y - 65, '#38bdf8', 14, 6);
+    spawnOnomatopoeia(defender.x, defender.y - 105, word, '#38bdf8');
+    return;
+  }
+
+  if (defender.isBlocking && !ignoreBlock) {
+    const chip = Math.max(4, Math.floor(dmg * 0.16));
+    defender.hp = Math.max(0, defender.hp - chip);
+    defender.blockstun = heavy ? 16 : 10;
+    defender.vx = attacker.facing * (kbX * 0.45);
+    defender.gainMeter(2.5);
+    sfx.playBlock();
+    spawnParticles(defender.x + defender.facing * 18, defender.y - 65, '#38bdf8', 10, 4);
+    spawnOnomatopoeia(defender.x, defender.y - 100, 'DEFESA!', '#38bdf8');
+    return;
+  }
+
+  defender.hp = Math.max(0, defender.hp - dmg);
+  defender.hitstun = heavy ? 22 : 14;
+  defender.vx = attacker.facing * kbX;
+  defender.vy = kbY;
+  // Ganho balanceado (~5% ao receber dano significativo)
+  defender.gainMeter(Math.min(6, Math.max(2, dmg * 0.045)));
+
+  attacker.comboCount++;
+  attacker.comboTimer = 95;
+
+  hitstopTimer = hitstop;
+  triggerShake(heavy ? 12 : 6, heavy ? 7 : 3.5);
+  sfx.playHit(heavy);
+
+  spawnParticles(defender.x, defender.y - 65, heavy ? '#facc15' : '#f8fafc', heavy ? 22 : 12, heavy ? 8 : 5);
+  spawnOnomatopoeia(defender.x, defender.y - 110, word, heavy ? '#facc15' : '#ffffff');
+}
+
+// ============================================================================
+// 9. ESTADOS DO JOGO, CONTROLES, IA E LOOP PRINCIPAL
+// ============================================================================
+let gameState = 'TITLE'; // TITLE, SELECT, INTRO, FIGHT, ROUND_OVER, MATCH_OVER, PAUSED
+let gameMode = '1P';     // '1P' ou '2P'
+let cpuDifficulty = 'NORMAL'; // 'FÁCIL', 'NORMAL', 'DIO'
+let p1Cursor = 0;
+let p2Cursor = 4;
+let p1Locked = false;
+let p2Locked = false;
+
+let player1 = null;
+let player2 = null;
+let roundNumber = 1;
+let roundTimer = 99;
+let roundTimerFrames = 0;
+let bannerText = '';
+let bannerSub = '';
+let bannerTimer = 0;
+
+// Mapeamento de Teclado
+const keys = {};
+const justPressed = {};
+
+window.addEventListener('keydown', (e) => {
+  if (!keys[e.code]) {
+    justPressed[e.code] = true;
+  }
+  keys[e.code] = true;
+
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+    e.preventDefault();
+  }
+
+  // Atalhos globais de navegação
+  if (e.code === 'KeyM') {
+    sfx.toggleMute();
+  }
+
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (gameState === 'FIGHT') {
+      gameState = 'PAUSED';
+    } else if (gameState === 'PAUSED') {
+      gameState = 'FIGHT';
+    }
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
+
+// Suporte Touch nos botões virtuais
+document.querySelectorAll('.t-btn').forEach((btn) => {
+  const code = btn.dataset.key;
+  btn.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (!keys[code]) justPressed[code] = true;
+    keys[code] = true;
+  });
+  btn.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    keys[code] = false;
+  });
+});
+
+// Clique no Canvas para navegar menus facilmente com mouse/toque
+canvas.addEventListener('click', (e) => {
+  sfx.init();
+  const rect = canvas.getBoundingClientRect();
+  const mx = ((e.clientX - rect.left) / rect.width) * W;
+  const my = ((e.clientY - rect.top) / rect.height) * H;
+
+  if (gameState === 'TITLE') {
+    sfx.playConfirm();
+    gameState = 'SELECT';
+    return;
+  }
+
+  if (gameState === 'SELECT') {
+    // Alternar Modo 1P / 2P no topo
+    if (my >= 64 && my <= 98) {
+      if (mx >= 210 && mx <= 460) {
+        gameMode = '1P';
+        p2Locked = false;
+        sfx.playSelect();
+      } else if (mx >= 490 && mx <= 750) {
+        gameMode = '2P';
+        p2Locked = false;
+        sfx.playSelect();
+      }
+    }
+    // Clicar nos cards dos 10 personagens (2 linhas x 5 colunas)
+    for (let i = 0; i < ROSTER.length; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const cardX = 55 + col * 174;
+      const cardY = 114 + row * 110;
+      if (mx >= cardX && mx <= cardX + 158 && my >= cardY && my <= cardY + 104) {
+        if (!p1Locked) {
+          p1Cursor = i;
+          p1Locked = true;
+          sfx.playConfirm();
+          if (gameMode === '1P') {
+            p2Cursor = (i + 1 + Math.floor(Math.random() * (ROSTER.length - 1))) % ROSTER.length;
+            p2Locked = true;
+            setTimeout(startMatch, 450);
+          }
+        } else if (gameMode === '2P' && !p2Locked) {
+          p2Cursor = i;
+          p2Locked = true;
+          sfx.playConfirm();
+          setTimeout(startMatch, 450);
+        }
+      }
+    }
+  }
+
+  if (gameState === 'MATCH_OVER') {
+    sfx.playConfirm();
+    p1Locked = false;
+    p2Locked = false;
+    gameState = 'SELECT';
+  }
+});
+
+function startMatch() {
+  player1 = new Fighter(ROSTER[p1Cursor], 0, 260, 1);
+  player2 = new Fighter(ROSTER[p2Cursor], 1, 700, -1);
+  roundNumber = 1;
+  startRound();
+  sfx.startBGM();
+}
+
+function startRound() {
+  player1.resetForRound(260, 1);
+  player2.resetForRound(700, -1);
+  projectiles = [];
+  particles = [];
+  onomatopoeias = [];
+  afterimages = [];
+  timeStopOwner = null;
+  timeStopTimer = 0;
+  timeEraseBgTimer = 0;
+  activeGlobalUltOwner = null;
+  activeGlobalUltTimer = 0;
+  roundTimer = 99;
+  roundTimerFrames = 0;
+  gameState = 'INTRO';
+  bannerText = `ROUND ${roundNumber}`;
+  bannerSub = 'SENAI PLÍNIO GILBERTO KROEF';
+  bannerTimer = 85;
+  sfx.playConfirm();
+}
+
+// Inteligência Artificial para modo 1 Jogador vs CPU
+function getCpuInput(cpu, opponent) {
+  const input = { left: false, right: false, up: false, down: false, light: false, heavy: false, special: false, ult: false };
+  const dist = Math.abs(cpu.x - opponent.x);
+  const rand = Math.random();
+
+  // Usa Ultimate assim que tiver oportunidade
+  if (cpu.standMeter >= 100 && dist < 240 && rand < 0.08) {
+    input.ult = true;
+    return input;
+  }
+
+  // Defende se o jogador estiver atacando perto
+  if (opponent.stateTimer > 0 && dist < 135 && rand < 0.32) {
+    input.down = true;
+    return input;
+  }
+
+  // Movimentação estratégica
+  if (dist > 110) {
+    if (cpu.x < opponent.x) input.right = true;
+    else input.left = true;
+
+    if (rand < 0.015) input.up = true;
+    if (dist > 220 && rand < 0.025) input.special = true;
+  } else {
+    // Curta distância: alterna golpes leves, pesados e especiais
+    if (rand < 0.045) input.light = true;
+    else if (rand < 0.075) input.heavy = true;
+    else if (rand < 0.095) input.special = true;
+    else if (rand < 0.11) {
+      if (cpu.x < opponent.x) input.left = true;
+      else input.right = true;
+    }
+  }
+  return input;
+}
+
+function readP1Input() {
+  return {
+    left: !!keys['KeyA'],
+    right: !!keys['KeyD'],
+    up: !!justPressed['KeyW'],
+    down: !!keys['KeyS'],
+    light: !!justPressed['KeyJ'],
+    heavy: !!justPressed['KeyK'],
+    special: !!justPressed['KeyL'],
+    ult: !!(justPressed['KeyU'] || justPressed['Space'])
+  };
+}
+
+function readP2Input() {
+  return {
+    left: !!keys['ArrowLeft'],
+    right: !!keys['ArrowRight'],
+    up: !!justPressed['ArrowUp'],
+    down: !!keys['ArrowDown'],
+    light: !!(justPressed['Digit1'] || justPressed['Numpad1']),
+    heavy: !!(justPressed['Digit2'] || justPressed['Numpad2']),
+    special: !!(justPressed['Digit3'] || justPressed['Numpad3']),
+    ult: !!(justPressed['Digit4'] || justPressed['Numpad4'] || justPressed['Enter'])
+  };
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// ============================================================================
+// 10. ATUALIZAÇÃO DA LÓGICA (UPDATE)
+// ============================================================================
+function update() {
+  if (flashEffect.alpha > 0) {
+    flashEffect.alpha = Math.max(0, flashEffect.alpha - 0.035);
+  }
+  if (shakeTimer > 0) shakeTimer--;
+  if (timeEraseBgTimer > 0) timeEraseBgTimer--;
+  if (activeGlobalUltTimer > 0) {
+    activeGlobalUltTimer--;
+    if (activeGlobalUltTimer === 0) activeGlobalUltOwner = null;
+  }
+
+  // Navegação na Tela Inicial
+  if (gameState === 'TITLE') {
+    if (justPressed['Enter'] || justPressed['Space'] || justPressed['KeyJ']) {
+      sfx.playConfirm();
+      gameState = 'SELECT';
+    }
+    clearJustPressed();
+    return;
+  }
+
+  // Navegação na Tela de Seleção
+  if (gameState === 'SELECT') {
+    if (justPressed['Tab']) {
+      gameMode = gameMode === '1P' ? '2P' : '1P';
+      p2Locked = false;
+      sfx.playSelect();
+    }
+    if (!p1Locked) {
+      if (justPressed['KeyA'] || justPressed['ArrowLeft']) {
+        p1Cursor = (p1Cursor + ROSTER.length - 1) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['KeyD'] || justPressed['ArrowRight']) {
+        p1Cursor = (p1Cursor + 1) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['KeyW'] || justPressed['KeyS'] || justPressed['ArrowUp'] || justPressed['ArrowDown']) {
+        p1Cursor = (p1Cursor + 5) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['KeyJ'] || justPressed['Enter'] || justPressed['Space']) {
+        p1Locked = true;
+        sfx.playConfirm();
+        if (gameMode === '1P') {
+          p2Cursor = (p1Cursor + 1 + Math.floor(Math.random() * (ROSTER.length - 1))) % ROSTER.length;
+          p2Locked = true;
+          setTimeout(startMatch, 450);
+        }
+      }
+    } else if (gameMode === '2P' && !p2Locked) {
+      if (justPressed['ArrowLeft']) {
+        p2Cursor = (p2Cursor + ROSTER.length - 1) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['ArrowRight']) {
+        p2Cursor = (p2Cursor + 1) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['ArrowUp'] || justPressed['ArrowDown']) {
+        p2Cursor = (p2Cursor + 5) % ROSTER.length;
+        sfx.playSelect();
+      }
+      if (justPressed['Digit1'] || justPressed['Enter']) {
+        p2Locked = true;
+        sfx.playConfirm();
+        setTimeout(startMatch, 450);
+      }
+    }
+    if (justPressed['Escape']) {
+      p1Locked = false;
+      p2Locked = false;
+      sfx.playSelect();
+    }
+    clearJustPressed();
+    return;
+  }
+
+  if (gameState === 'PAUSED') {
+    clearJustPressed();
+    return;
+  }
+
+  if (gameState === 'MATCH_OVER') {
+    if (justPressed['Enter'] || justPressed['Space'] || justPressed['KeyJ']) {
+      sfx.playConfirm();
+      p1Locked = false;
+      p2Locked = false;
+      gameState = 'SELECT';
+    }
+    clearJustPressed();
+    return;
+  }
+
+  // Banner de Intro / Fim de Round
+  if (gameState === 'INTRO') {
+    bannerTimer--;
+    if (bannerTimer === 25) {
+      bannerText = 'LUTEM!';
+      bannerSub = 'ゴゴゴゴ';
+    }
+    if (bannerTimer <= 0) {
+      gameState = 'FIGHT';
+    }
+    clearJustPressed();
+    return;
+  }
+
+  if (gameState === 'ROUND_OVER') {
+    bannerTimer--;
+    if (bannerTimer <= 0) {
+      if (player1.roundsWon >= 2 || player2.roundsWon >= 2) {
+        gameState = 'MATCH_OVER';
+        sfx.stopBGM();
+      } else {
+        roundNumber++;
+        startRound();
+      }
+    }
+    clearJustPressed();
+    return;
+  }
+
+  // --- ESTADO: FIGHT ---
+  if (hitstopTimer > 0) {
+    hitstopTimer--;
+    clearJustPressed();
+    return;
+  }
+
+  // Controle do Time Stop (Jotaro)
+  if (timeStopTimer > 0) {
+    timeStopTimer--;
+    if (timeStopTimer === 0 && timeStopOwner) {
+      const victim = timeStopOwner === player1 ? player2 : player1;
+      const attacker = timeStopOwner;
+      timeStopOwner = null;
+      sfx.playExplosion();
+      triggerShake(14, 8);
+      if (storedTimeStopDamage > 0) {
+        applyDamage(attacker, victim, storedTimeStopDamage, 13, -7, 12, true, 'O TEMPO VOLTOU!', true);
+      }
+      storedTimeStopDamage = 0;
+    }
+  } else {
+    // Relógio do Round (99s)
+    roundTimerFrames++;
+    if (roundTimerFrames >= 60) {
+      roundTimerFrames = 0;
+      if (roundTimer > 0) roundTimer--;
+    }
+  }
+
+  const p1In = readP1Input();
+  const p2In = gameMode === '1P' ? getCpuInput(player2, player1) : readP2Input();
+
+  player1.update(player2, p1In);
+  player2.update(player1, p2In);
+
+  // Separação física para não atravessarem um ao outro
+  const dist = Math.abs(player1.x - player2.x);
+  if (dist < 42 && Math.abs(player1.y - player2.y) < 80) {
+    const push = (42 - dist) / 2;
+    if (player1.x <= player2.x) {
+      player1.x -= push;
+      player2.x += push;
+    } else {
+      player1.x += push;
+      player2.x -= push;
+    }
+    player1.clampArena();
+    player2.clampArena();
+  }
+
+  // Verificação de Hitboxes Corpo-a-Corpo
+  checkMeleeHit(player1, player2);
+  checkMeleeHit(player2, player1);
+
+  // Atualização de Projéteis
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    if (timeStopOwner && timeStopOwner !== p.owner) continue;
+
+    p.life--;
+    if (p.type === 'sha') {
+      // Sheer Heart Attack persegue no chão
+      const target = p.owner === player1 ? player2 : player1;
+      p.vx += (target.x > p.x ? 0.25 : -0.25);
+      p.vx = Math.max(-5.5, Math.min(5.5, p.vx));
+    }
+    p.x += p.vx;
+    p.y += p.vy;
+
+    const target = p.owner === player1 ? player2 : player1;
+    const pBox = { x: p.x - p.w / 2, y: p.y - p.h / 2, w: p.w, h: p.h };
+    if (rectsOverlap(pBox, target.getHurtbox())) {
+      if (p.type === 'sha') sfx.playExplosion();
+      const heavyProj = p.type === 'sha' || p.type === 'calamity_drop' || p.type === 'scorpion' || p.type === 'shatter';
+      const wordProj = p.type === 'sha' ? 'BOOM!' : (p.type === 'knife' ? 'MUDA!' : (p.type === 'ki_blast' ? 'KI!' : 'HIT!'));
+      applyDamage(p.owner, target, p.damage, p.owner.facing * 7, -3.5, 6, heavyProj, wordProj);
+      spawnParticles(p.x, p.y, p.color, 18, 7);
+      projectiles.splice(i, 1);
+      continue;
+    }
+
+    if (p.life <= 0 || p.x < 0 || p.x > W || p.y > GROUND_Y + 10) {
+      if (p.type === 'sha' || p.type === 'calamity_drop') {
+        spawnParticles(p.x, p.y, p.color, 12, 5);
+      }
+      projectiles.splice(i, 1);
+    }
+  }
+
+  // Partículas, Pós-imagens e Onomatopeias
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const pt = particles[i];
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.vy += 0.22;
+    pt.life--;
+    if (pt.life <= 0) particles.splice(i, 1);
+  }
+
+  for (let i = onomatopoeias.length - 1; i >= 0; i--) {
+    const o = onomatopoeias[i];
+    o.x += o.vx;
+    o.y += o.vy;
+    o.life--;
+    if (o.life <= 0) onomatopoeias.splice(i, 1);
+  }
+
+  for (let i = afterimages.length - 1; i >= 0; i--) {
+    afterimages[i].alpha -= 0.06;
+    if (afterimages[i].alpha <= 0) afterimages.splice(i, 1);
+  }
+
+  // Checar K.O. ou Tempo Esgotado
+  if (player1.hp <= 0 || player2.hp <= 0 || roundTimer <= 0) {
+    timeStopOwner = null;
+    timeStopTimer = 0;
+    gameState = 'ROUND_OVER';
+    bannerTimer = 110;
+    sfx.playExplosion();
+
+    if (player1.hp > player2.hp) {
+      player1.roundsWon++;
+      bannerText = player2.hp <= 0 ? 'K.O.!!' : 'TEMPO ESGOTADO!';
+      bannerSub = `${player1.data.name} VENCE O ROUND!`;
+    } else if (player2.hp > player1.hp) {
+      player2.roundsWon++;
+      bannerText = player1.hp <= 0 ? 'K.O.!!' : 'TEMPO ESGOTADO!';
+      bannerSub = `${player2.data.name} VENCE O ROUND!`;
+    } else {
+      bannerText = 'EMPATE!';
+      bannerSub = 'DOUBLE K.O.';
+    }
+  }
+
+  clearJustPressed();
+}
+
+function checkMeleeHit(attacker, defender) {
+  if (attacker.hasHitCurrentMove) return;
+  const hb = attacker.getWorldHitbox();
+  if (!hb) return;
+
+  if (rectsOverlap(hb, defender.getHurtbox())) {
+    attacker.hasHitCurrentMove = true;
+    const move = attacker.activeHitbox;
+    attacker.gainMeter(move.meterGain);
+    if (move.explode) sfx.playExplosion();
+    applyDamage(attacker, defender, move.damage, move.knockbackX, move.knockbackY, move.hitstop, move.heavy, move.word);
+  }
+}
+
+function clearJustPressed() {
+  for (const k in justPressed) {
+    delete justPressed[k];
+  }
+}
+
+// ============================================================================
+// 11. RENDERIZAÇÃO PIXEL ART (DRAW)
+// ============================================================================
+function draw() {
+  ctx.save();
+
+  // Screen Shake
+  if (shakeTimer > 0) {
+    const dx = Math.round((Math.random() - 0.5) * shakeIntensity * 2);
+    const dy = Math.round((Math.random() - 0.5) * shakeIntensity * 2);
+    ctx.translate(dx, dy);
+  }
+
+  if (gameState === 'TITLE') {
+    drawTitleScreen();
+    ctx.restore();
+    return;
+  }
+
+  if (gameState === 'SELECT') {
+    drawSelectScreen();
+    ctx.restore();
+    return;
+  }
+
+  // 1. Fundo: Cenário SENAI Plínio Gilberto Kroef (ou Espaço Cósmico King Crimson)
+  if (timeEraseBgTimer > 0) {
+    drawKingCrimsonDimension();
+  } else {
+    ctx.drawImage(buildSenaiStage(), 0, 0);
+  }
+
+  // 2. Pós-imagens (Teleporte Epitaph / King Crimson)
+  afterimages.forEach((ai) => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, ai.alpha * 0.6);
+    const aiSpr = getCharacterSprite(ai.charId, 'special', 0);
+    ctx.translate(ai.x, ai.y - 178);
+    ctx.scale(ai.facing * 1.4, 1.4);
+    ctx.drawImage(aiSpr, -58, 0);
+    ctx.restore();
+  });
+
+  // 3. Lutadores e Stands na Arena
+  if (player1 && player2) {
+    drawFighter(player1);
+    drawFighter(player2);
+  }
+
+  // 4. Projéteis (Unhas, Sheer Heart Attack, Destroços Calamidade, Facas, Ki, Shuriken)
+  projectiles.forEach((p) => {
+    ctx.save();
+    if (p.type === 'nail') {
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(p.x - 12, p.y - 4, 24, 8);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(p.x - 6, p.y - 2, 14, 4);
+    } else if (p.type === 'knife') {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(p.x - 12, p.y - 3, 24, 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(p.x - 6, p.y - 1, 14, 2);
+    } else if (p.type === 'scorpion' || p.type === 'shatter') {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - 12, p.y - 7, 24, 14);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(p.x - 6, p.y - 4, 12, 8);
+    } else if (p.type === 'shuriken') {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(p.x - 10, p.y - 3, 20, 6);
+      ctx.fillRect(p.x - 3, p.y - 10, 6, 20);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+    } else if (p.type === 'ki_blast') {
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(p.x - 11, p.y - 7, 22, 14);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(p.x - 7, p.y - 4, 14, 8);
+    } else if (p.type === 'sha') {
+      // Sheer Heart Attack pixel art
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(p.x - 14, p.y - 10, 28, 18);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(p.x - 12, p.y - 8, 24, 12);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(p.x - 4, p.y - 6, 8, 8); // caveira
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(p.x - 10, p.y + 6, 20, 4); // esteira
+    } else if (p.type === 'calamity_drop') {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(p.x - 12, p.y - 12, 24, 24);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(p.x - 8, p.y - 8, 16, 16);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+    }
+    ctx.restore();
+  });
+
+  // 5. Partículas e Onomatopeias JoJo
+  particles.forEach((pt) => {
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+  });
+
+  onomatopoeias.forEach((o) => {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, o.life / 16);
+    ctx.font = `bold ${Math.round(16 * o.scale)}px "Press Start 2P", monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#090612';
+    ctx.fillText(o.text, o.x + 3, o.y + 3);
+    ctx.fillStyle = o.color;
+    ctx.fillText(o.text, o.x, o.y);
+    ctx.restore();
+  });
+
+  // 6. Filtro Visual do Time Stop (ZA WARUDO!)
+  if (timeStopTimer > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, W - 8, H - 8);
+    ctx.font = 'bold 14px "Press Start 2P", monospace';
+    ctx.fillStyle = '#fef08a';
+    ctx.textAlign = 'center';
+    ctx.fillText(`TEMPO PARADO: ${(timeStopTimer / 60).toFixed(1)}s`, W / 2, 132);
+    ctx.restore();
+  }
+
+  // Indicador de Tempo Apagado (King Crimson)
+  if (timeEraseBgTimer > 0) {
+    ctx.save();
+    ctx.font = 'bold 13px "Press Start 2P", monospace';
+    ctx.fillStyle = '#fda4af';
+    ctx.textAlign = 'center';
+    ctx.fillText('KING CRIMSON: TEMPO APAGADO (ULTIMATES BLOQUEADOS)', W / 2, 132);
+    ctx.restore();
+  }
+
+  // 7. HUD Estilo Mangá / Anime JoJo
+  drawBattleHUD();
+
+  // 8. Banners de Round / K.O. / Pausa / Vitória
+  if (gameState === 'INTRO' || gameState === 'ROUND_OVER') {
+    drawCenterBanner(bannerText, bannerSub);
+  } else if (gameState === 'PAUSED') {
+    drawPauseOverlay();
+  } else if (gameState === 'MATCH_OVER') {
+    drawVictoryOverlay();
+  }
+
+  // Cut-in Cinematográfico em Pixel Art durante os primeiros frames da Ultimate!
+  if (activeGlobalUltTimer > 14 && activeGlobalUltOwner) {
+    drawUltimateCutIn(activeGlobalUltOwner);
+  }
+
+  // Flash de impacto/Ultimate
+  if (flashEffect.alpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = flashEffect.alpha;
+    ctx.fillStyle = flashEffect.color;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawUltimateCutIn(attacker) {
+  ctx.save();
+  const barY = H / 2 - 74;
+  const barH = 148;
+
+  // Faixa diagonal dramática estilo anime JoJo
+  ctx.fillStyle = 'rgba(8, 5, 16, 0.92)';
+  ctx.fillRect(0, barY, W, barH);
+  ctx.fillStyle = attacker.data.standColor;
+  ctx.fillRect(0, barY, W, 5);
+  ctx.fillRect(0, barY + barH - 5, W, 5);
+
+  // Linhas de velocidade animadas
+  const t = Date.now() * 0.4;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  for (let i = 0; i < 14; i++) {
+    const lx = ((i * 85 + t) % (W + 120)) - 120;
+    const ly = barY + 12 + (i * 19) % (barH - 24);
+    ctx.fillRect(lx, ly, 95, 3);
+  }
+
+  // Close-up do Stand e do Lutador em Pixel Art
+  const standSpr = getStandSprite(attacker.data.id, Math.floor(Date.now() / 80), true);
+  const charSpr = getCharacterSprite(attacker.data.id, 'ult', Math.floor(Date.now() / 90));
+
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  ctx.translate(215, barY - 22);
+  ctx.scale(1.45, 1.45);
+  ctx.drawImage(standSpr, -64, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(135, barY - 6);
+  ctx.scale(1.5, 1.5);
+  ctx.drawImage(charSpr, -58, 0);
+  ctx.restore();
+
+  // Nome da Ultimate
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 12px "Press Start 2P", monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(`${attacker.data.name} • ${attacker.data.standName}`, 310, barY + 52);
+
+  ctx.font = 'bold 18px "Press Start 2P", monospace';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(attacker.data.moves.ult.split('(')[0].trim(), 310, barY + 92);
+
+  ctx.font = 'bold 14px "Press Start 2P", monospace';
+  ctx.fillStyle = '#f43f5e';
+  ctx.fillText('ゴゴゴゴゴゴゴゴ', 310, barY + 124);
+  ctx.restore();
+}
+
+function drawFighter(f) {
+  ctx.save();
+
+  // Sombra no chão do pátio SENAI
+  ctx.fillStyle = 'rgba(9, 6, 18, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(f.x, GROUND_Y + 2, 36, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Aura da Calamidade (Wonder of U Ult)
+  if (f.calamityAuraTimer > 0) {
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(f.x - 42, f.y - 160, 84, 162);
+  }
+
+  // Aura da Rotação Infinita (Johnny Joestar Tusk Act 4)
+  if (f.infiniteSpinTimer > 0) {
+    ctx.save();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(f.x, f.y - 82, 48 + Math.sin(Date.now() * 0.02) * 4, 82, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#ec4899';
+    ctx.beginPath();
+    ctx.ellipse(f.x, f.y - 82, 40, 72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Stand Invocado ao lado/frente do usuário (128x140 escalado 1.4x = 179x196 px)
+  if (f.standVisibleTimer > 0 || f.standMeter >= 100) {
+    ctx.save();
+    ctx.globalAlpha = f.standVisibleTimer > 0 ? 0.96 : 0.72;
+    const isAttacking = f.pose === 'heavy' || f.pose === 'special' || f.pose === 'ult';
+    const standSpr = getStandSprite(f.data.id, f.animFrame, isAttacking);
+    const standOffsetX = f.facing * (isAttacking ? 54 : -32);
+    ctx.translate(f.x + standOffsetX, f.y - 196);
+    ctx.scale(f.facing * 1.4, 1.4);
+    ctx.drawImage(standSpr, -64, 0);
+    ctx.restore();
+  }
+
+  // Sprite do Personagem CPS-3 (116x132 escalado 1.4x = 162x185 pixels)
+  if (f.intangibleTimer > 0) ctx.globalAlpha = 0.45;
+  const spr = getCharacterSprite(f.data.id, f.pose, f.animFrame);
+  ctx.translate(f.x, f.y - 178);
+  ctx.scale(f.facing * 1.4, 1.4);
+  ctx.drawImage(spr, -58, 0);
+
+  // Escudo hexagonal de defesa
+  if (f.isBlocking) {
+    ctx.scale(0.71, 0.71);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 28, 28, 114);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.fillRect(18, 28, 28, 114);
+  }
+
+  ctx.restore();
+}
+
+function drawKingCrimsonDimension() {
+  ctx.fillStyle = '#09020d';
+  ctx.fillRect(0, 0, W, H);
+  // Fragmentos cósmicos vermelhos
+  for (let i = 0; i < 24; i++) {
+    const fx = ((i * 97 + timeEraseBgTimer * 5) % W);
+    const fy = ((i * 61 + timeEraseBgTimer * 3) % H);
+    ctx.fillStyle = i % 2 === 0 ? '#9f1239' : '#4c0519';
+    ctx.fillRect(fx, fy, 46, 28);
+  }
+}
+
+function drawBattleHUD() {
+  // Moldura Superior
+  // Barra de Vida P1
+  drawHealthBar(36, 22, 380, 26, player1, false);
+  // Barra de Vida P2
+  drawHealthBar(W - 36 - 380, 22, 380, 26, player2, true);
+
+  // Timer Central estilo JoJo
+  ctx.fillStyle = '#090612';
+  ctx.fillRect(W / 2 - 42, 14, 84, 52);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(W / 2 - 42, 14, 84, 52);
+
+  ctx.fillStyle = roundTimer <= 15 ? '#f43f5e' : '#fef08a';
+  ctx.font = 'bold 24px "Press Start 2P", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(roundTimer).padStart(2, '0'), W / 2, 50);
+
+  // Indicadores de Rounds Vencidos
+  for (let r = 0; r < 2; r++) {
+    ctx.fillStyle = player1.roundsWon > r ? '#facc15' : '#334155';
+    ctx.fillRect(390 - r * 22, 54, 14, 14);
+    ctx.fillStyle = player2.roundsWon > r ? '#facc15' : '#334155';
+    ctx.fillRect(W - 404 + r * 22, 54, 14, 14);
+  }
+
+  // Nomes dos Personagens & Stands
+  ctx.font = 'bold 11px "Press Start 2P", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(`${player1.data.name}`, 38, 66);
+  ctx.fillStyle = '#c084fc';
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.fillText(`STAND: ${player1.data.standName}`, 38, 80);
+
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 11px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(`${player2.data.name}`, W - 38, 66);
+  ctx.fillStyle = '#f472b6';
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.fillText(`STAND: ${player2.data.standName}`, W - 38, 80);
+
+  // Contador de Combos
+  if (player1.comboCount >= 2) {
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 20px "Press Start 2P", monospace';
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(`${player1.comboCount} HITS!`, 42, 160);
+  }
+  if (player2.comboCount >= 2) {
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 20px "Press Start 2P", monospace';
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(`${player2.comboCount} HITS!`, W - 42, 160);
+  }
+
+  // Barras de Stand / Ultimate na parte inferior
+  drawStandGauge(36, H - 34, 310, 18, player1, false);
+  drawStandGauge(W - 36 - 310, H - 34, 310, 18, player2, true);
+
+  // Munição de Unhas do Johnny Joestar
+  if (player1.data.id === 'johnny') drawNailPips(36, H - 52, player1.nailAmmo);
+  if (player2.data.id === 'johnny') drawNailPips(W - 126, H - 52, player2.nailAmmo);
+
+  // Dica rápida de Pausa / Som
+  ctx.textAlign = 'center';
+  ctx.font = '8px "Press Start 2P", monospace';
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(`[P / ESC] GOLPES   [M] SOM: ${sfx.muted ? 'OFF' : 'ON'}`, W / 2, H - 14);
+}
+
+function drawHealthBar(x, y, w, h, fighter, flip) {
+  ctx.fillStyle = '#090612';
+  ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
+
+  const ratio = Math.max(0, fighter.hp / fighter.hpMax);
+  const fillW = Math.round(w * ratio);
+  const barColor = ratio > 0.5 ? '#22c55e' : (ratio > 0.25 ? '#eab308' : '#ef4444');
+
+  ctx.fillStyle = '#1e1b4b';
+  ctx.fillRect(x, y, w, h);
+
+  ctx.fillStyle = barColor;
+  if (!flip) {
+    ctx.fillRect(x + (w - fillW), y, fillW, h);
+  } else {
+    ctx.fillRect(x, y, fillW, h);
+  }
+}
+
+function drawStandGauge(x, y, w, h, fighter, flip) {
+  ctx.fillStyle = '#090612';
+  ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+
+  const ratio = fighter.standMeter / 100;
+  const fillW = Math.round(w * ratio);
+  const ready = fighter.standMeter >= 100;
+
+  ctx.fillStyle = ready ? (Math.floor(Date.now() / 120) % 2 === 0 ? '#f43f5e' : '#facc15') : '#a855f7';
+  if (!flip) {
+    ctx.fillRect(x, y, fillW, h);
+  } else {
+    ctx.fillRect(x + (w - fillW), y, fillW, h);
+  }
+
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = flip ? 'right' : 'left';
+  const label = ready ? 'ULTIMATE PRONTO! [U / ESPAÇO]' : `STAND GAUGE ${Math.floor(fighter.standMeter)}%`;
+  ctx.fillText(label, flip ? x + w : x, y - 5);
+}
+
+function drawNailPips(x, y, ammo) {
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i < ammo ? '#38bdf8' : '#334155';
+    ctx.fillRect(x + i * 18, y, 14, 10);
+  }
+}
+
+// ============================================================================
+// 12. TELAS DE TÍTULO, SELEÇÃO DE PERSONAGENS E OVERLAYS
+// ============================================================================
+function drawTitleScreen() {
+  // Fundo com o cenário do SENAI escurecido + aura dramática
+  ctx.drawImage(buildSenaiStage(), 0, 0);
+  ctx.fillStyle = 'rgba(13, 6, 32, 0.76)';
+  ctx.fillRect(0, 0, W, H);
+
+  // Onomatopeias decorativas
+  ctx.font = 'bold 28px "Press Start 2P", monospace';
+  ctx.fillStyle = 'rgba(168, 85, 247, 0.35)';
+  ctx.fillText('ゴゴゴゴ', 65, 120);
+  ctx.fillText('ドドドド', 680, 440);
+
+  // Título Principal
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 34px "Press Start 2P", monospace';
+  ctx.fillText("JOJO'S BIZARRE ARENA", W / 2, 165);
+
+  ctx.fillStyle = '#c084fc';
+  ctx.font = 'bold 16px "Press Start 2P", monospace';
+  ctx.fillText('EDIÇÃO SENAI PLÍNIO GILBERTO KROEF', W / 2, 205);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 12px "Press Start 2P", monospace';
+  ctx.fillText('SÃO LEOPOLDO - RIO GRANDE DO SUL', W / 2, 232);
+
+  // Preview dos 10 personagens perfilados em 2 fileiras (grade 116x132 CPS-3)
+  ROSTER.forEach((char, idx) => {
+    const col = idx % 5;
+    const row = Math.floor(idx / 5);
+    const px = 210 + col * 135 + (row * 22);
+    const py = 236 + row * 78;
+    const spr = getCharacterSprite(char.id, 'idle', Math.floor(Date.now() / 130) + idx);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(0.88, 0.88);
+    ctx.drawImage(spr, -58, 0);
+    ctx.restore();
+  });
+
+  // Botão piscante Iniciar
+  if (Math.floor(Date.now() / 450) % 2 === 0) {
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 16px "Press Start 2P", monospace';
+    ctx.fillText('PRESSIONE [ENTER] OU CLIQUE PARA JOGAR', W / 2, 468);
+  }
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '10px "Press Start 2P", monospace';
+  ctx.fillText('8 PERSONAGENS JOJO + NARUTO & GOKU (ZOAS) • STANDS • TIME STOP', W / 2, 505);
+}
+
+function drawSelectScreen() {
+  ctx.fillStyle = '#120826';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 20px "Press Start 2P", monospace';
+  ctx.fillText('SELECIONE SEU LUTADOR & STAND', W / 2, 42);
+
+  // Seletor de Modo 1P vs CPU / 2P Local
+  ctx.fillStyle = gameMode === '1P' ? '#7e22ce' : '#1e293b';
+  ctx.fillRect(210, 60, 250, 32);
+  ctx.strokeStyle = gameMode === '1P' ? '#facc15' : '#475569';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(210, 60, 250, 32);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '10px "Press Start 2P", monospace';
+  ctx.fillText('1 JOGADOR VS CPU', 335, 81);
+
+  ctx.fillStyle = gameMode === '2P' ? '#be123c' : '#1e293b';
+  ctx.fillRect(490, 60, 260, 32);
+  ctx.strokeStyle = gameMode === '2P' ? '#facc15' : '#475569';
+  ctx.strokeRect(490, 60, 260, 32);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('2 JOGADORES (LOCAL)', 620, 81);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '8px "Press Start 2P", monospace';
+  ctx.fillText('[TAB] MODO  •  [W/A/S/D] NAVEGAR  •  [J / ENTER] CONFIRMAR', W / 2, 105);
+
+  // Cards dos 10 Personagens (Grade 2x5)
+  ROSTER.forEach((char, i) => {
+    const col = i % 5;
+    const row = Math.floor(i / 5);
+    const cx = 55 + col * 174;
+    const cy = 114 + row * 110;
+    const cw = 158;
+    const ch = 104;
+
+    const isP1 = p1Cursor === i;
+    const isP2 = p2Cursor === i;
+
+    ctx.fillStyle = (char.id === 'naruto' || char.id === 'goku') ? '#261438' : '#1e1b4b';
+    ctx.fillRect(cx, cy, cw, ch);
+    ctx.strokeStyle = isP1 && isP2 ? '#facc15' : (isP1 ? '#38bdf8' : (isP2 ? '#f43f5e' : '#475569'));
+    ctx.lineWidth = (isP1 || isP2) ? 3 : 2;
+    ctx.strokeRect(cx, cy, cw, ch);
+
+    // Sprite do Personagem + Stand no card (128x140 e 116x132 animados em 8 frames)
+    const animStep = Math.floor(Date.now() / 120);
+    const standSpr = getStandSprite(char.id, animStep, false);
+    const charSpr = getCharacterSprite(char.id, 'idle', animStep);
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.translate(cx + 98, cy + 2);
+    ctx.scale(0.56, 0.56);
+    ctx.drawImage(standSpr, -64, 0);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx + 62, cy + 6);
+    ctx.scale(0.58, 0.58);
+    ctx.drawImage(charSpr, -58, 0);
+    ctx.restore();
+
+    // Tags P1 / P2
+    if (isP1) {
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(cx + 3, cy + 3, 28, 13);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 8px "Press Start 2P", monospace';
+      ctx.fillText('P1', cx + 17, cy + 13);
+    }
+    if (isP2) {
+      ctx.fillStyle = '#e11d48';
+      ctx.fillRect(cx + cw - 35, cy + 3, 32, 13);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 8px "Press Start 2P", monospace';
+      ctx.fillText(gameMode === '1P' ? 'CPU' : 'P2', cx + cw - 19, cy + 13);
+    }
+
+    // Nome e Stand
+    ctx.fillStyle = 'rgba(9, 6, 18, 0.9)';
+    ctx.fillRect(cx + 2, cy + 74, cw - 4, 28);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 7px "Press Start 2P", monospace';
+    ctx.fillText(char.name, cx + cw / 2, cy + 86);
+    ctx.fillStyle = '#c084fc';
+    ctx.font = '6px "Press Start 2P", monospace';
+    ctx.fillText(char.standName, cx + cw / 2, cy + 97);
+  });
+
+  // Painel de Detalhes e Golpes do Personagem Selecionado (P1)
+  const sel = ROSTER[p1Cursor];
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(55, 340, 850, 180);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(55, 340, 850, 180);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 11px "Press Start 2P", monospace';
+  ctx.fillText(`${sel.name} — STAND: ${sel.standName} (${sel.part})`, 75, 364);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'italic 13px "Chakra Petch", sans-serif';
+  ctx.fillText(`"${sel.quote}"`, 75, 385);
+
+  // Lista de Golpes
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(`[J] LEVE: ${sel.moves.light}`, 75, 411);
+  ctx.fillStyle = '#a855f7';
+  ctx.fillText(`[K] PESADO: ${sel.moves.heavy}`, 75, 431);
+  ctx.fillStyle = '#f472b6';
+  ctx.fillText(`[L] ESPECIAL: ${sel.moves.special}`, 75, 451);
+  ctx.fillStyle = '#facc15';
+  ctx.fillText(`[U / ESPAÇO] ULTIMATE: ${sel.moves.ult}`, 75, 471);
+
+  // Controles gerais
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '8px "Press Start 2P", monospace';
+  ctx.fillText('P1: A/D Mover • W Pular • S Defender • J/K/L/U Atacar', 75, 502);
+  ctx.fillText('P2: Setas Mover • 1/2/3/4 Atacar', 565, 502);
+}
+
+function drawCenterBanner(title, sub) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(9, 6, 18, 0.82)';
+  ctx.fillRect(0, H / 2 - 58, W, 116);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, H / 2 - 58, W, 4);
+  ctx.fillRect(0, H / 2 + 54, W, 4);
+
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 32px "Press Start 2P", monospace';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(title, W / 2, H / 2 + 4);
+
+  ctx.font = 'bold 12px "Press Start 2P", monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(sub, W / 2, H / 2 + 34);
+  ctx.restore();
+}
+
+function drawPauseOverlay() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(9, 6, 18, 0.88)';
+  ctx.fillRect(140, 90, W - 280, H - 180);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(140, 90, W - 280, H - 180);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 20px "Press Start 2P", monospace';
+  ctx.fillText('JOGO PAUSADO — GUIA DE GOLPES', W / 2, 135);
+
+  ctx.textAlign = 'left';
+  ctx.font = '10px "Press Start 2P", monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(`P1 (${player1.data.name}):`, 175, 175);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`• [J] ${player1.data.moves.light}`, 185, 198);
+  ctx.fillText(`• [K] ${player1.data.moves.heavy}`, 185, 218);
+  ctx.fillText(`• [L] ${player1.data.moves.special}`, 185, 238);
+  ctx.fillStyle = '#facc15';
+  ctx.fillText(`• [U/ESPAÇO] ${player1.data.moves.ult}`, 185, 258);
+
+  ctx.fillStyle = '#f43f5e';
+  ctx.fillText(`P2 (${player2.data.name}):`, 175, 300);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`• [1] ${player2.data.moves.light}`, 185, 323);
+  ctx.fillText(`• [2] ${player2.data.moves.heavy}`, 185, 343);
+  ctx.fillText(`• [3] ${player2.data.moves.special}`, 185, 363);
+  ctx.fillStyle = '#facc15';
+  ctx.fillText(`• [4/ENTER] ${player2.data.moves.ult}`, 185, 383);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#c084fc';
+  ctx.fillText('PRESSIONE [ESC] OU [P] PARA CONTINUAR', W / 2, 425);
+  ctx.restore();
+}
+
+function drawVictoryOverlay() {
+  const winner = player1.roundsWon >= 2 ? player1 : player2;
+  ctx.save();
+  ctx.fillStyle = 'rgba(9, 6, 18, 0.85)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 28px "Press Start 2P", monospace';
+  ctx.fillText(`${winner.data.name} VENCEU!`, W / 2, 130);
+
+  ctx.fillStyle = '#c084fc';
+  ctx.font = 'bold 14px "Press Start 2P", monospace';
+  ctx.fillText(`STAND: ${winner.data.standName}`, W / 2, 165);
+
+  // Sprite grande do vencedor em pose de vitória animada (128x140 & 116x132 escalados 1.65x)
+  const winFrame = Math.floor(Date.now() / 125);
+  const spr = getCharacterSprite(winner.data.id, 'victory', winFrame);
+  const standSpr = getStandSprite(winner.data.id, winFrame, false);
+  ctx.save();
+  ctx.globalAlpha = 0.95;
+  ctx.translate(W / 2 - 46, 172);
+  ctx.scale(1.65, 1.65);
+  ctx.drawImage(standSpr, -64, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(W / 2 + 34, 192);
+  ctx.scale(1.65, 1.65);
+  ctx.drawImage(spr, -58, 0);
+  ctx.restore();
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'italic 16px "Chakra Petch", sans-serif';
+  ctx.fillText(`"${winner.data.quote}"`, W / 2, 415);
+
+  if (Math.floor(Date.now() / 450) % 2 === 0) {
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 13px "Press Start 2P", monospace';
+    ctx.fillText('PRESSIONE [ENTER] OU CLIQUE PARA VOLTAR À SELEÇÃO', W / 2, 475);
+  }
+  ctx.restore();
+}
+
+// ============================================================================
+// 13. INICIALIZAÇÃO DO GAME LOOP
+// ============================================================================
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+window.onload = function () {
+  buildSenaiStage();
+  gameLoop();
+};
+</script>
+</body>
+</html>
